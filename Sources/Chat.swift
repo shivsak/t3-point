@@ -16,7 +16,12 @@ struct ChatMessage: Identifiable {
 final class ChatModel: ObservableObject {
     @Published var messages: [ChatMessage] = []
     @Published var draft = ""
+    /// The app attached to the next question (shown as a chip).
     @Published var context: ScreenContext?
+    /// The app you were in when the window opened, for the attach button.
+    @Published var availableContext: ScreenContext?
+    /// When streamed text last arrived, to show progress again during quiet spells.
+    @Published private(set) var lastTextAt = Date()
     @Published var busy = false
     @Published var startedAt = Date()
     @Published var threadId: String?
@@ -25,6 +30,7 @@ final class ChatModel: ObservableObject {
     @Published private(set) var config: Config
 
     var onHide: (() -> Void)?
+    var onSettings: (() -> Void)?
     var onOpenThread: ((String) -> Void)?
 
     init(config: Config) { self.config = config }
@@ -41,6 +47,10 @@ final class ChatModel: ObservableObject {
         config.chat = choice
         config.save()
         if threadId != nil { newChat() }  // a thread keeps its model, so a new model means a new chat
+    }
+
+    func toggleContext() {
+        context = context == nil ? availableContext : nil
     }
 
     func newChat() {
@@ -65,6 +75,7 @@ final class ChatModel: ObservableObject {
         context = nil
         busy = true
         startedAt = Date()
+        lastTextAt = startedAt
         lastProgress = Date()
         resetReveal()
         activity = nil
@@ -171,6 +182,7 @@ final class ChatModel: ObservableObject {
     /// T3 sends a streaming reply in chunks about a second apart. Each chunk is revealed over about that
     /// long, so text flows instead of jumping a paragraph at a time.
     private func receive(_ text: String) {
+        if text != received { lastTextAt = Date() }
         received = text
         if !received.hasPrefix(shownText) { shownText = String(received.commonPrefix(with: shownText)) }
         guard revealTimer == nil, shownText.count < received.count || whenRevealed != nil else { return }
@@ -283,7 +295,7 @@ final class ChatController: NSObject, NSWindowDelegate {
         model = ChatModel(config: config)
         hosting = NSHostingController(rootView: ChatView(model: model))
         hosting.sizingOptions = []
-        panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: ChatView.width, height: 120),
+        panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: config.theme.resolvedWidth, height: 120),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         panel.isOpaque = false
@@ -302,30 +314,48 @@ final class ChatController: NSObject, NSWindowDelegate {
             if let link = T3.link(threadId: id) { NSWorkspace.shared.open(link) }
         }
         watch = model.objectWillChange.sink { [weak self] in DispatchQueue.main.async { self?.resize() } }
+        panel.appearance = config.theme.nsAppearance
     }
+
+    private var width: CGFloat { CGFloat(model.config.theme.resolvedWidth) }
 
     var isShown: Bool { panel.isVisible }
 
-    func update(config: Config) { model.update(config: config) }
+    func update(config: Config) {
+        let oldWidth = width
+        model.update(config: config)
+        panel.appearance = config.theme.nsAppearance
+        if let t = top, width != oldWidth { top = NSPoint(x: t.x + (oldWidth - width) / 2, y: t.y) }
+        resize()
+    }
 
     func toggle() {
         if panel.isVisible, panel.isKeyWindow { hide(restoreFocus: true) } else { show() }
     }
 
-    func show() {
+    /// `attachContext`: attach the app you were in (the context shortcut), on top of the always-attach setting.
+    func show(attachContext: Bool = false) {
         if let front = NSWorkspace.shared.frontmostApplication, front != NSRunningApplication.current {
             previousApp = front
             let pid = front.processIdentifier
+            let attach = attachContext || (model.config.chatAttachContext ?? false)
+            model.availableContext = nil
+            model.context = nil
             DispatchQueue.global(qos: .userInitiated).async {
                 let ctx = Capture.frontmost(pid: pid)
-                DispatchQueue.main.async { if !self.model.busy { self.model.context = ctx } }
+                DispatchQueue.main.async {
+                    self.model.availableContext = ctx
+                    if attach { self.model.context = ctx }
+                }
             }
+        } else if attachContext, model.context == nil {
+            model.context = model.availableContext
         }
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
         if top == nil || screenFrame != screen.visibleFrame {
             let v = screen.visibleFrame
-            top = NSPoint(x: v.midX - ChatView.width / 2, y: v.maxY - v.height * 0.2)
+            top = NSPoint(x: v.midX - width / 2, y: v.maxY - v.height * 0.2)
             screenFrame = v
         }
         resize()
@@ -341,7 +371,12 @@ final class ChatController: NSObject, NSWindowDelegate {
         if restoreFocus { previousApp?.activate() }
     }
 
-    func windowDidResignKey(_ notification: Notification) { hide(restoreFocus: false) }
+    /// Kept on screen while the settings window is open, so changes show live.
+    var pinned = false
+
+    func windowDidResignKey(_ notification: Notification) {
+        if !pinned { hide(restoreFocus: false) }
+    }
 
     func windowDidMove(_ notification: Notification) {
         top = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
@@ -349,8 +384,8 @@ final class ChatController: NSObject, NSWindowDelegate {
 
     private func resize() {
         guard let top else { return }
-        let size = hosting.sizeThatFits(in: CGSize(width: ChatView.width, height: 2000))
-        let frame = NSRect(x: top.x, y: top.y - size.height, width: ChatView.width, height: size.height)
+        let size = hosting.sizeThatFits(in: CGSize(width: width, height: 2000))
+        let frame = NSRect(x: top.x, y: top.y - size.height, width: width, height: size.height)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
@@ -361,30 +396,51 @@ final class ChatController: NSObject, NSWindowDelegate {
 
 // MARK: - Views
 
+private struct PaletteKey: EnvironmentKey {
+    static let defaultValue = Palette(style: .native, dark: false, base: 14)
+}
+
+extension EnvironmentValues {
+    var palette: Palette {
+        get { self[PaletteKey.self] }
+        set { self[PaletteKey.self] = newValue }
+    }
+}
+
 struct ChatView: View {
-    static let width: CGFloat = 660
     @ObservedObject var model: ChatModel
     @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private var theme: ChatTheme { model.config.theme }
+    private var p: Palette { Palette(style: theme.resolvedStyle, dark: scheme == .dark, base: theme.resolvedFontSize) }
 
     var body: some View {
         VStack(spacing: 0) {
             if model.expanded {
                 header
-                Divider().opacity(0.6)
+                Rectangle().fill(p.line).frame(height: 1)
                 transcript
-                Divider().opacity(0.6)
+                if p.style == .native { Rectangle().fill(p.line).frame(height: 1) }
             }
             composer
         }
-        .frame(width: Self.width)
-        .frame(height: model.expanded ? 560 : nil)
-        .background(VisualEffect())
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .foregroundStyle(p.ink)
+        .frame(width: CGFloat(theme.resolvedWidth))
+        .frame(height: model.expanded ? CGFloat(460 + theme.resolvedFontSize * 7) : nil)
+        .background(ChatBackground(palette: p, opacity: theme.resolvedOpacity))
+        .clipShape(RoundedRectangle(cornerRadius: p.cornerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: p.cornerRadius, style: .continuous).strokeBorder(p.line, lineWidth: p.style == .shivbot ? 1 : 0.5))
+        .environment(\.palette, p)
         .onExitCommand { model.onHide?() }
         .onChange(of: model.focusTick) { focused = true }
         .background {
-            Button("") { model.newChat() }.keyboardShortcut("n", modifiers: .command).hidden()
+            Group {
+                Button("") { model.newChat() }.keyboardShortcut("n", modifiers: .command)
+                Button("") { model.toggleContext() }.keyboardShortcut("k", modifiers: .command)
+                Button("") { model.onSettings?() }.keyboardShortcut(",", modifiers: .command)
+            }
+            .hidden()
         }
     }
 
@@ -393,17 +449,18 @@ struct ChatView: View {
             Button { model.newChat() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).frame(width: 26, height: 26)
             }
-            .buttonStyle(.plain).help("New chat (⌘N)").disabled(model.busy)
+            .buttonStyle(.plain).foregroundStyle(p.soft).help("New chat (⌘N)").disabled(model.busy)
+            if p.style == .shivbot { Planter().frame(width: 18, height: 18) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(model.shownChoice.label).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(model.title).font(p.bodyMedium).lineLimit(1)
+                Text(model.shownChoice.label).font(p.tiny).foregroundStyle(p.soft)
             }
             Spacer()
             if let id = model.threadId {
                 Button { model.onOpenThread?(id) } label: {
                     Image(systemName: "arrow.up.forward.app").font(.system(size: 15)).frame(width: 28, height: 28)
                 }
-                .buttonStyle(.plain).help("Open this chat in T3 Code")
+                .buttonStyle(.plain).foregroundStyle(p.soft).help("Open this chat in T3 Code")
             }
         }
         .padding(.horizontal, 14)
@@ -417,8 +474,11 @@ struct ChatView: View {
                     ForEach(model.messages) { MessageRow(message: $0) }
                     if model.busy {
                         if !model.shownText.isEmpty { Answer(text: model.shownText) }
-                        if model.shownText.isEmpty || model.activity != nil {
-                            Thinking(startedAt: model.startedAt, activity: model.activity)
+                        // Between tool calls nothing new streams in, so show what's happening after a short quiet spell.
+                        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                            if model.shownText.isEmpty || model.activity != nil || context.date.timeIntervalSince(model.lastTextAt) > 2 {
+                                Thinking(startedAt: model.startedAt, label: model.activity ?? (model.shownText.isEmpty ? "Thinking" : "Working"))
+                            }
                         }
                     }
                     Color.clear.frame(height: 1).id("end")
@@ -429,92 +489,154 @@ struct ChatView: View {
             .onChange(of: model.messages.count) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: model.busy) { proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: model.shownText) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: model.activity) { proxy.scrollTo("end", anchor: .bottom) }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
         }
     }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    @ViewBuilder private var composer: some View {
+        let content = VStack(alignment: .leading, spacing: 10) {
             if let ctx = model.context {
                 ContextChip(context: ctx) { model.context = nil }
             }
             TextField(model.expanded ? "Reply…" : "Ask anything", text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 16))
+                .font(p.input)
                 .lineLimit(1...6)
                 .focused($focused)
                 .onSubmit { model.send() }
-            HStack(spacing: 12) {
-                Button { model.newChat() } label: { Image(systemName: "plus").font(.system(size: 15, weight: .medium)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("New chat (⌘N)").disabled(model.busy)
-                Menu {
-                    ForEach(model.choices, id: \.label) { choice in
-                        Button { model.select(choice) } label: {
-                            if choice == model.config.chatChoice { Label(choice.label, systemImage: "checkmark") } else { Text(choice.label) }
-                        }
+            toolbar
+        }
+        if p.style == .shivbot {
+            content
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.panel))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(p.line, lineWidth: 1))
+                .padding(10)
+        } else {
+            content
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            RoundButton(systemImage: "plus", help: "New chat (⌘N)") { model.newChat() }
+                .disabled(model.busy)
+            ContextButton(model: model)
+            Menu {
+                ForEach(model.choices, id: \.label) { choice in
+                    Button { model.select(choice) } label: {
+                        if choice == model.config.chatChoice { Label(choice.label, systemImage: "checkmark") } else { Text(choice.label) }
                     }
-                } label: {
-                    Text(model.shownChoice.label).font(.system(size: 12, weight: .medium))
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.visible)
-                .fixedSize()
-                .help("Model for new chats. Changing it starts a new chat.")
-                Spacer()
-                if model.busy {
-                    Button { model.stop() } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(Color.primary.opacity(0.75)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Stop waiting (the thread keeps running in T3 Code)")
-                } else {
-                    Button(action: model.send) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(canSend ? Color.accentColor : Color.secondary.opacity(0.35)))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canSend)
-                    .help("Send (Return)")
-                }
+                Divider()
+                Button("Chat settings…") { model.onSettings?() }
+            } label: {
+                Text(model.shownChoice.label).font(p.smallMedium)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.visible)
+            .fixedSize()
+            .help("Model for new chats. Changing it starts a new chat.")
+            Spacer()
+            if model.busy {
+                ActionButton(systemImage: "stop.fill", enabled: true, help: "Stop waiting (the thread keeps running in T3 Code)") { model.stop() }
+            } else {
+                ActionButton(systemImage: "arrow.up", enabled: canSend, help: "Send (Return)", action: model.send)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
     }
 
     private var canSend: Bool { !model.busy && !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
+/// A quiet round button: a filled circle in Shivbot, a bare glyph in Native.
+private struct RoundButton: View {
+    @Environment(\.palette) private var p
+    let systemImage: String
+    let help: String
+    var on = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(p.style == .shivbot || on ? (on ? p.ink.opacity(0.12) : p.card) : .clear))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? p.ink : p.soft)
+        .help(help)
+    }
+}
+
+/// Attaches the app you were in (window title, URL, selected text) to the next question.
+private struct ContextButton: View {
+    @Environment(\.palette) private var p
+    @ObservedObject var model: ChatModel
+
+    var body: some View {
+        let app = model.availableContext?.appName
+        RoundButton(systemImage: "viewfinder",
+                    help: app.map { model.context == nil ? "Attach \($0) (⌘K)" : "Don't attach \($0) (⌘K)" } ?? "No app to attach",
+                    on: model.context != nil) { model.toggleContext() }
+            .disabled(model.availableContext == nil)
+            .opacity(model.availableContext == nil ? 0.4 : 1)
+    }
+}
+
+private struct ActionButton: View {
+    @Environment(\.palette) private var p
+    let systemImage: String
+    let enabled: Bool
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: systemImage == "stop.fill" ? 10 : 13, weight: .bold))
+                .foregroundStyle(p.actionGlyph)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(enabled ? p.action : p.soft.opacity(0.35)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(help)
+    }
+}
+
 private struct ContextChip: View {
+    @Environment(\.palette) private var p
     let context: ScreenContext
     let remove: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
             if let icon = context.appIcon { Image(nsImage: icon).resizable().frame(width: 16, height: 16) }
-            Text(ChatModel.chipLabel(context)).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            Text(ChatModel.chipLabel(context)).font(p.smallMedium).lineLimit(1).truncationMode(.middle)
             if context.selectedText != nil {
-                Text("+ selection").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("+ selection").font(p.small).foregroundStyle(p.soft)
             }
             Button(action: remove) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).help("Don't send this app's context")
+                .buttonStyle(.plain).foregroundStyle(p.soft).help("Don't send this app's context (⌘K)")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Capsule().fill(Color.primary.opacity(0.07)))
+        .background(Capsule().fill(p.style == .shivbot ? p.panel : p.card))
+        .overlay(Capsule().strokeBorder(p.style == .shivbot ? p.line : .clear, lineWidth: 1))
         .frame(maxWidth: 520, alignment: .leading)
     }
 }
 
 private struct MessageRow: View {
+    @Environment(\.palette) private var p
     let message: ChatMessage
 
     var body: some View {
@@ -524,14 +646,15 @@ private struct MessageRow: View {
                 Spacer(minLength: 90)
                 VStack(alignment: .trailing, spacing: 4) {
                     if let label = message.contextLabel {
-                        Text(label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(label).font(p.tiny).foregroundStyle(p.soft).lineLimit(1).truncationMode(.middle)
                     }
                     Text(message.text)
-                        .font(.system(size: 14))
+                        .font(p.body)
+                        .foregroundStyle(p.userText)
                         .textSelection(.enabled)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.08)))
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(p.userBubble))
                 }
             }
         case .assistant:
@@ -544,8 +667,8 @@ private struct MessageRow: View {
                 }
         case .notice:
             Label(message.text, systemImage: "exclamationmark.circle")
-                .font(.system(size: 13))
-                .foregroundStyle(.orange)
+                .font(p.small)
+                .foregroundStyle(p.style == .shivbot ? Color(hex: 0xEA4045) : .orange)
                 .textSelection(.enabled)
         }
     }
@@ -553,6 +676,7 @@ private struct MessageRow: View {
 
 /// Markdown answer: code fences as monospaced blocks, everything else as inline markdown.
 private struct Answer: View {
+    @Environment(\.palette) private var p
     let text: String
 
     private enum Block: Hashable { case prose(String), code(String) }
@@ -585,19 +709,19 @@ private struct Answer: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .prose(let s):
-                    Text(Self.inline(s)).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
+                    Text(inline(s)).font(p.body).lineSpacing(p.base * 0.25).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 case .code(let s):
-                    Text(s).font(.system(size: 12.5, design: .monospaced)).textSelection(.enabled)
+                    Text(s).font(p.code).textSelection(.enabled)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(p.codeFill))
                 }
             }
         }
     }
 
-    private static func inline(_ s: String) -> AttributedString {
+    private func inline(_ s: String) -> AttributedString {
         let lines = s.components(separatedBy: "\n").map { line -> String in
             var l = line
             if let r = l.range(of: #"^\s*[-*] "#, options: .regularExpression) { l.replaceSubrange(r, with: "•  ") }
@@ -605,36 +729,31 @@ private struct Answer: View {
             return l
         }
         let joined = lines.joined(separator: "\n")
-        return (try? AttributedString(markdown: joined, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(joined)
+        guard var text = try? AttributedString(markdown: joined, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else {
+            return AttributedString(joined)
+        }
+        // Inter's two weights are separate families, so bold can't be synthesised: use the medium face.
+        for run in text.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
+            text[run.range].font = p.bodyMedium
+        }
+        return text
     }
 }
 
 private struct Thinking: View {
+    @Environment(\.palette) private var p
     let startedAt: Date
-    let activity: String?
+    let label: String
 
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
             TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                Text("\(activity ?? "Thinking")… \(Int(context.date.timeIntervalSince(startedAt)))s")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                Text("\(label)… \(Int(context.date.timeIntervalSince(startedAt)))s")
+                    .font(p.small)
+                    .foregroundStyle(p.soft)
                     .monospacedDigit()
             }
         }
     }
-}
-
-private struct VisualEffect: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }

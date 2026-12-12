@@ -11,6 +11,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
   -framework AppKit -framework Carbon -framework ApplicationServices -framework ServiceManagement -framework SwiftUI -framework Combine \
   Sources/*.swift -o "$APP/Contents/MacOS/T3Point"

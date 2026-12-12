@@ -1,6 +1,6 @@
 import AppKit
 
-struct Config: Codable {
+struct Config: Codable, Equatable {
     /// T3 project: a path inside it, or its id. Default: T3's "No project" scratch folder.
     var project: String
     var hotkey: String
@@ -28,6 +28,14 @@ struct Config: Codable {
     var chatInstructions: String?
     /// Stop waiting for a chat answer after this long. Default 45.
     var chatTimeoutSeconds: Int?
+    var chatTheme: ChatTheme?
+    /// Attach the app you were in to every chat question. Default off: the composer's button or
+    /// `chatContextHotkey` attaches it when you want it.
+    var chatAttachContext: Bool?
+    /// Opens the chat with the current app attached. Default control+option+space.
+    var chatContextHotkey: String?
+
+    var theme: ChatTheme { chatTheme ?? ChatTheme() }
 
     var chatChoice: ChatChoice { chat ?? (chatChoices ?? Config.defaultChatChoices)[0] }
 
@@ -46,7 +54,8 @@ struct Config: Codable {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return Config(project: "\(home)/.t3/scratch", hotkey: "control+shift+space", openThread: true, screenshot: true,
                       t3Path: "\(home)/.t3/bin/t3", provider: nil, model: nil, effort: nil, keepDraftSeconds: nil,
-                      chatHotkey: "control+space", chatProject: nil, chat: nil, chatChoices: nil, chatInstructions: nil, chatTimeoutSeconds: nil)
+                      chatHotkey: "control+space", chatProject: nil, chat: nil, chatChoices: nil, chatInstructions: nil, chatTimeoutSeconds: nil,
+                      chatTheme: nil, chatAttachContext: nil, chatContextHotkey: nil)
     }
 
     static func load() -> Config {

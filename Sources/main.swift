@@ -5,7 +5,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
     private var chatHotKey: HotKey?
+    private var chatContextHotKey: HotKey?
     private var chat: ChatController?
+    private var settings: SettingsController?
     private var session: PointSession?
     private var picker: Picker?
     private var config = Config.load()
@@ -18,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
 
         installEditMenu()
+        Fonts.register()
         registerHotKey()
         Screenshots.prune()
         log("T3 Point started: Accessibility \(AXIsProcessTrusted() ? "on" : "OFF"), Screen Recording \(CGPreflightScreenCaptureAccess() ? "on" : "OFF")")
@@ -67,10 +70,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func registerHotKey() {
         hotKey = nil
         chatHotKey = nil
+        chatContextHotKey = nil
         hotKey = HotKey(spec: config.hotkey, id: 1) { [weak self] in self?.pointAtMouse() }
         if hotKey == nil { log("T3 Point: could not register shortcut \(config.hotkey)") }
         chatHotKey = HotKey(spec: chatShortcut, id: 2) { [weak self] in self?.toggleChat() }
         if chatHotKey == nil { log("T3 Point: could not register chat shortcut \(chatShortcut)") }
+        let contextShortcut = config.chatContextHotkey ?? "control+option+space"
+        chatContextHotKey = HotKey(spec: contextShortcut, id: 3) { [weak self] in self?.chatWithContext() }
+        if chatContextHotKey == nil { log("T3 Point: could not register chat-with-context shortcut \(contextShortcut)") }
+    }
+
+    /// Opens the chat with the app you were in attached.
+    @objc func chatWithContext() {
+        if picker != nil { return }
+        chatController().show(attachContext: true)
+    }
+
+    @objc func openSettings() {
+        let chat = chatController()
+        let s = settings ?? SettingsController(config: config)
+        if settings == nil {
+            s.model.onChange = { [weak self] config in
+                self?.config = config
+                self?.chat?.update(config: config)
+            }
+            s.onClose = { [weak self] in self?.chat?.pinned = false }
+            settings = s
+        }
+        chat.pinned = true
+        chat.show()
+        s.show(config: Config.load())
     }
 
     /// The chat shortcut: show the chat window, or hide it if it is in front.
@@ -82,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func chatController() -> ChatController {
         if let chat { return chat }
         let c = ChatController(config: config)
+        c.model.onSettings = { [weak self] in self?.openSettings() }
         chat = c
         return c
     }
@@ -183,6 +213,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "chatsend": chatController().submit()
             case "chatnew": chatController().model.newChat()
             case "chatstop": chatController().model.stop()
+            case "chatctx": chatWithContext()
+            case "settings": openSettings()
+            case "style": changeConfig { c in var t = c.theme; t.style = ChatTheme.Style(rawValue: arg); t.opacity = nil; c.chatTheme = t }
+            case "appearance": changeConfig { c in var t = c.theme; t.appearance = ChatTheme.Appearance(rawValue: arg); c.chatTheme = t }
+            case "fontsize": changeConfig { c in var t = c.theme; t.fontSize = Double(arg); c.chatTheme = t }
+            case "opacity": changeConfig { c in var t = c.theme; t.opacity = Double(arg); c.chatTheme = t }
             case "chathide": chatController().hide(restoreFocus: true)
             case "message": log("T3 Point message:\n\(session?.messagePreview ?? "(no question open)")")
             case "snap": break  // a marker in the log: whoever runs the steps takes the screenshot
@@ -228,9 +264,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             warn.isEnabled = false
             menu.addItem(warn)
         }
-        let model = NSMenuItem(title: "Chat model: \(config.chatChoice.label)", action: nil, keyEquivalent: "")
-        model.isEnabled = false
-        menu.addItem(model)
+        let withApp = NSMenuItem(title: "Chat with this app  (\(HotKey.display(config.chatContextHotkey ?? "control+option+space")))", action: #selector(chatWithContext), keyEquivalent: "")
+        withApp.target = self
+        menu.addItem(withApp)
+        let chatSettings = NSMenuItem(title: "Chat settings…  (\(config.chatChoice.label))", action: #selector(openSettings), keyEquivalent: "")
+        chatSettings.target = self
+        menu.addItem(chatSettings)
         menu.addItem(.separator())
         let shortcut = HotKey.display(config.hotkey)
         let ask = NSMenuItem(title: "Point and ask  (\(shortcut))", action: #selector(pointAtMouse), keyEquivalent: "")
@@ -323,6 +362,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chat?.update(config: config)
         registerHotKey()
     }
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--render-settings"), i + 1 < CommandLine.arguments.count {
+    exit(ChatPreview.renderSettings(to: CommandLine.arguments[i + 1]))
+}
+if CommandLine.arguments.contains("--render-chat") {
+    exit(ChatPreview.render(args: CommandLine.arguments))
 }
 
 // --capture [--at X Y | --area X1 Y1 X2 Y2] [--screenshot]: print what T3 Point would send, then exit.
