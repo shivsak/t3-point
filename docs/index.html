@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>T3 Point · point at anything, ask T3 Code</title>
-<meta name="description" content="Press Control-Space, click anything on your Mac, ask a question. A new T3 Code thread starts with what was on your screen.">
+<meta name="description" content="Press Control-Space, click anything on your Mac (one thing, a whole table or several things), ask a question. A new T3 Code thread starts with what was on your screen.">
 <meta property="og:title" content="T3 Point">
 <meta property="og:description" content="Point at anything on your Mac, ask, and a new T3 Code thread starts with what you pointed at.">
 <meta property="og:image" content="https://shivsak.github.io/t3-point/icon.png">
@@ -110,6 +110,25 @@
   .chip { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: #f4f4f5; font-size: 12px; color: #111; min-width: 0; }
   .chip .snip { color: #8a8a8a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .chip .app { font-weight: 500; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips:empty { display: none; }
+  .chips .chip { max-width: 100%; }
+  .chip .num { color: var(--pointer); font-weight: 600; }
+  .chip .x { border: 0; background: none; color: #a3a3a3; cursor: pointer; padding: 0 0 0 2px; font: 400 15px/1 var(--sans); flex: none; }
+  .chip .x:hover { color: #111; }
+  .plus { width: 28px; height: 28px; border-radius: 50%; border: 0; background: none; color: #737373; display: grid; place-items: center; cursor: pointer; flex: none; transition: background-color 150ms var(--ease); }
+  .plus:hover { background: #f4f4f5; color: #111; }
+  .plus svg { width: 14px; height: 14px; }
+  .ask.dim { opacity: .55; pointer-events: none; }
+  .mark { position: absolute; pointer-events: none; z-index: 2; border-radius: 8px; box-shadow: 0 0 0 2px var(--pointer), 0 0 0 6px rgb(0 165 239 / .14); transition: opacity 120ms var(--ease); }
+  .win.picking .mark { opacity: .4; }
+  .mark .num { position: absolute; left: -8px; top: -8px; width: 18px; height: 18px; border-radius: 50%; background: var(--pointer); color: #fff; font: 600 11px/18px var(--sans); text-align: center; box-shadow: 0 0 0 2px #fff; }
+  .dragbox { position: absolute; pointer-events: none; display: none; z-index: 3; border-radius: 6px; background: rgb(0 165 239 / .1); box-shadow: 0 0 0 2px var(--pointer); }
+  .dragbox.on { display: block; }
+  .legend { position: absolute; left: 50%; bottom: 78px; transform: translateX(-50%); z-index: 4; display: none; align-items: center; gap: 14px; height: 32px; padding: 0 14px; border-radius: 9999px;
+            background: rgb(9 11 12 / .84); color: rgb(255 255 255 / .9); font: 400 12.5px/1 var(--sans); white-space: nowrap; pointer-events: none; }
+  .win.picking .legend { display: inline-flex; }
+  .legend kbd { background: rgb(255 255 255 / .14); color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
   .askrow { display: flex; align-items: center; gap: 8px; padding: 8px 4px 2px 8px; }
   .askrow input { flex: 1; min-width: 0; border: 0; outline: 0; font: 400 15px/22px var(--sans); color: #111; background: none; }
   .askrow input::placeholder { color: #a3a3a3; }
@@ -162,6 +181,13 @@
   .mini .mono { font: 10px/15px var(--mono); color: #6b7280; white-space: pre; margin-top: 10px; }
   .mini .q { margin-left: auto; width: max-content; background: #ebeced; border-radius: 8px; padding: 5px 9px; font-size: 11.5px; color: #111; }
 
+  /* Picking keys */
+  .keytable { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; margin-top: 56px; }
+  .krow { display: grid; grid-template-columns: 132px 1fr; gap: 16px; padding: 22px 0; border-top: 1px solid var(--line); }
+  .krow .kk { font: 450 14px/24px var(--sans); color: var(--ink-muted); white-space: nowrap; }
+  .krow b { display: block; font: 500 16px/24px var(--sans); color: #000; }
+  .krow p { margin: 2px 0 0; font: 400 16px/22px var(--sans); color: var(--ink-soft); }
+
   /* Get it */
   .get { text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 40px; align-items: end; }
   .get img { width: 88px; height: 88px; margin: -8px 0 18px -6px; display: block; }
@@ -177,6 +203,9 @@
     .win > .side, .thread > .side { display: none; }
     .thread { grid-template-columns: 1fr; }
     .tiles { grid-template-columns: 1fr; }
+    .keytable { grid-template-columns: 1fr; }
+    .krow { grid-template-columns: 1fr; gap: 4px; }
+    .legend { display: none !important; }
     .sec { padding: 64px 24px 72px; }
     .frame { width: 100%; border: 0; }
     .rule::before, .rule::after { display: none; }
@@ -204,7 +233,7 @@
   <div class="intro">
     <a class="pill" href="https://github.com/shivsak/t3-point">Free and open source · for T3 Code on macOS <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3.5 2l3 3-3 3"/></svg></a>
     <h1>Point at anything on your Mac. Ask T3 Code about it.</h1>
-    <p>Press <kbd>⌃</kbd> <kbd>Space</kbd>, click the thing you mean and type a question. A new T3 Code thread starts with what was on your screen.</p>
+    <p>Press <kbd>⌃</kbd> <kbd>Space</kbd>, click what you mean (one thing, a whole table or several things) and ask. A new T3 Code thread starts with what was on your screen.</p>
     <div class="actions">
       <a class="cta" href="https://github.com/shivsak/t3-point/releases/latest/download/T3-Point.zip"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.2 8.5c0-1.6 1.3-2.4 1.4-2.4-.8-1.1-2-1.3-2.4-1.3-1-.1-2 .6-2.5.6s-1.3-.6-2.2-.6C4.4 4.8 3.3 5.5 2.7 6.6c-1.2 2.1-.3 5.2.9 6.9.6.8 1.2 1.7 2.1 1.7.8 0 1.2-.5 2.2-.5s1.3.5 2.2.5c.9 0 1.5-.9 2-1.7.6-.9.9-1.8.9-1.9 0 0-1.8-.7-1.8-3.1zM9.6 3.7c.5-.6.8-1.4.7-2.2-.7 0-1.5.5-2 1.1-.4.5-.8 1.3-.7 2.1.8.1 1.5-.4 2-1z"/></svg>Download for Mac</a>
       <a class="nav" href="https://github.com/shivsak/t3-point">View on GitHub</a>
@@ -223,9 +252,9 @@
         <div class="it"><span class="av" style="background:#e07a5f">MO</span>Maya Ortiz</div>
         <div class="it"><span class="av" style="background:#3d6fe0">DP</span>Dev Patel</div>
       </div>
-      <div class="pane">
+      <div class="pane" data-level data-label="Window" data-snip="#checkout-alerts, the whole channel">
         <div class="bar"><b># checkout-alerts</b><span>3 members</span></div>
-        <div class="msgs">
+        <div class="msgs" data-level data-label="List" data-snip="All messages in #checkout-alerts">
           <div class="msg" data-pick data-snip="Checkout is returning a 500 for some EU cards since 9:40." data-text="Maya Ortiz, 10:42: Checkout is returning a 500 for some EU cards since 9:40. Stripe logs show processing_error on the confirm step.">
             <div class="face" style="background:#e07a5f">MO</div>
             <div><div class="who">Maya Ortiz<span>10:42</span></div><p>Checkout is returning a 500 for some EU cards since 9:40. Stripe logs show <code>processing_error</code> on the confirm step.</p></div>
@@ -233,7 +262,7 @@
           <div class="msg" data-pick data-snip="Started right after #412 shipped. Can someone check the webhook?" data-text="Dev Patel, 10:47: Started right after #412 shipped. Can someone check the webhook handler? [Require 3-D Secure for EU cards #412]">
             <div class="face" style="background:#3d6fe0">DP</div>
             <div><div class="who">Dev Patel<span>10:47</span></div><p>Started right after #412 shipped. Can someone check the webhook handler?</p>
-              <div class="unfurl" data-pick data-snip="PR #412 · Require 3-D Secure for EU cards" data-text="Require 3-D Secure for EU cards #412 (github.com/acme/shop/pull/412)"><b>Require 3-D Secure for EU cards #412</b><small>github.com/acme/shop · merged this morning</small></div>
+              <div class="unfurl" data-pick data-label="Link" data-snip="PR #412 · Require 3-D Secure for EU cards" data-text="Require 3-D Secure for EU cards #412 (github.com/acme/shop/pull/412)"><b>Require 3-D Secure for EU cards #412</b><small>github.com/acme/shop · merged this morning</small></div>
             </div>
           </div>
           <div class="msg" data-pick data-snip="Rolling back is ~20 min. Holding until we know more." data-text="Akira Kato, 10:51: Rolling back is ~20 min. Holding until we know more.">
@@ -241,17 +270,20 @@
             <div><div class="who">Akira Kato<span>10:51</span></div><p>Rolling back is ~20 min. Holding until we know more.</p></div>
           </div>
         </div>
-        <div class="composer" data-pick data-snip="Message #checkout-alerts" data-text="(empty message box in #checkout-alerts)">Message #checkout-alerts</div>
+        <div class="composer" data-pick data-label="Text box" data-snip="Message #checkout-alerts" data-text="(empty message box in #checkout-alerts)">Message #checkout-alerts</div>
       </div>
 
       <div class="outline" aria-hidden="true"></div>
+      <div class="dragbox" aria-hidden="true"></div>
+      <div class="legend" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> bigger / smaller</span><span><kbd>⇧</kbd> drag an area</span><span><kbd>esc</kbd> back</span></div>
       <div class="tag" aria-hidden="true">T3 Code</div>
       <button class="hint" type="button"><span class="dot"></span><span class="desk">Try it: press <kbd>⌃</kbd> <kbd>Space</kbd> or click here</span><span class="touch">Tap to try it</span></button>
 
       <div class="ask" role="dialog" aria-label="Ask T3 Code">
-        <div class="chip"><span class="av" style="background:#4a154b">#</span><span class="app">Chat · #checkout-alerts</span><span class="snip"></span></div>
+        <div class="chips"></div>
         <form class="askrow">
           <input type="text" placeholder="Why is this failing?" aria-label="Your question" autocomplete="off">
+          <button class="plus" type="button" aria-label="Pick something else" title="Pick something else (⌃Space)"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
           <button class="send" type="submit" aria-label="Start thread"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 11.5v-9M3 6l4-4 4 4"/></svg></button>
         </form>
         <div class="status"><span class="spin"></span>Starting a T3 Code thread…</div>
@@ -303,7 +335,7 @@
           </div>
         </div>
         <h3>Click what you mean</h3>
-        <p>Hover outlines a message, a paragraph or a field. Your click picks it and never reaches the app.</p>
+        <p>Hover outlines a message, a paragraph or a field. Press ↑ for the whole table or list. Your click picks it and never reaches the app.</p>
       </div>
       <div>
         <div class="tpic" role="img" aria-label="A T3 Code thread with the question and a screen context block">
@@ -316,8 +348,24 @@ Pointed at: "Started right…"</div>
           </div>
         </div>
         <h3>A thread starts in T3 Code</h3>
-        <p>With the app, window, link, the text you picked and a screenshot. T3 Code opens it for you.</p>
+        <p>With the app, window, link, the text of everything you picked and screenshots. T3 Code opens it for you.</p>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="rule"></div>
+<div class="frame">
+  <div class="sec">
+    <h2>Pick exactly what you mean.</h2>
+    <p class="lead">One message, a whole table, a patch of the screen, or several things for one question.</p>
+    <div class="keytable">
+      <div class="krow"><span class="kk"><kbd>↑</kbd> <kbd>↓</kbd></span><div><b>Bigger or smaller</b><p>Step out from a row to the whole table, list or window, and back in.</p></div></div>
+      <div class="krow"><span class="kk"><kbd>⇧</kbd> drag</span><div><b>An area</b><p>The text you can see inside the box, plus a screenshot of just that box.</p></div></div>
+      <div class="krow"><span class="kk"><kbd>⌃</kbd> drag</span><div><b>A screenshot</b><p>Only the pixels in the box, for charts, designs and anything without text.</p></div></div>
+      <div class="krow"><span class="kk"><kbd>⌃</kbd> <kbd>Space</kbd> again</span><div><b>Add more</b><p>Pick several things for one question. Each shows as a numbered chip you can remove.</p></div></div>
+      <div class="krow"><span class="kk">Click away</span><div><b>Nothing is lost</b><p>Your question and picks are kept for 60 seconds. Press ⌃Space and they come back.</p></div></div>
+      <div class="krow"><span class="kk">Dictate</span><div><b>Talk instead of typing</b><p>The question box is a normal text field, so Wispr Flow and other dictation tools work in it.</p></div></div>
     </div>
   </div>
 </div>
@@ -375,63 +423,139 @@ Pointed at: "Started right…"</div>
   let t; new ResizeObserver(() => { clearTimeout(t); t = setTimeout(draw, 60) }).observe(cv)
 })()
 
-// The demo: idle → picking (hover outlines, the tag follows) → asking (question box) → thread.
+// The demo: idle → picking (hover outlines, ↑/↓ steps out, ⇧ drag boxes an area) → asking (question box,
+// one chip per pick, + adds more) → thread. Clicking away keeps the question for 60 s ('kept').
 ;(() => {
   const win = document.getElementById('demo')
-  const outline = win.querySelector('.outline'), tag = win.querySelector('.tag'), hint = win.querySelector('.hint')
-  const ask = win.querySelector('.ask'), form = ask.querySelector('form'), input = ask.querySelector('input'), snip = ask.querySelector('.snip')
+  const outline = win.querySelector('.outline'), tag = win.querySelector('.tag'), hint = win.querySelector('.hint'), box = win.querySelector('.dragbox')
+  const ask = win.querySelector('.ask'), form = ask.querySelector('form'), input = ask.querySelector('input'), chips = ask.querySelector('.chips')
   const thread = win.querySelector('.thread')
-  let state = 'idle', picked = null, hovered = null
+  const hintDesk = hint.querySelector('.desk'), hintIdle = hintDesk.innerHTML
+  let state = 'idle', picks = [], levels = [], idx = -1, locked = false, drag = null, draggedAt = 0, keptTimer = null
 
   const rectIn = (el) => {
     const a = el.getBoundingClientRect(), b = win.getBoundingClientRect()
     return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height }
   }
+  const place = (node, r, pad) => Object.assign(node.style, { left: r.x - pad + 'px', top: r.y - pad + 'px', width: r.w + pad * 2 + 'px', height: r.h + pad * 2 + 'px' })
   const outlineTo = (el) => {
     if (!el) { outline.classList.remove('on'); return }
-    const r = rectIn(el)
-    Object.assign(outline.style, { left: r.x - 2 + 'px', top: r.y - 2 + 'px', width: r.w + 4 + 'px', height: r.h + 4 + 'px' })
+    place(outline, rectIn(el), 2)
     outline.classList.add('on')
   }
-  // The smallest pickable thing under the pointer, the way T3 Point picks a message, a link card or a field.
-  const pickable = (target) => target && target.closest && target.closest('[data-pick]')
+  // Everything nested under the pointer, smallest first: a link card, its message, the list, the window.
+  const chainFrom = (target) => {
+    const out = []
+    let n = target && target.closest && target.closest('[data-pick],[data-level]')
+    while (n && win.contains(n)) { out.push(n); n = n.parentElement && n.parentElement.closest('[data-pick],[data-level]') }
+    return out
+  }
+  const outermost = (nodes) => nodes.filter((n) => !nodes.some((m) => m !== n && m.contains(n)))
+  const textOf = (el) => el.dataset.text || outermost([...el.querySelectorAll('[data-pick]')]).map((n) => n.dataset.text).join('\n')
+  const label = (el) => el.dataset.label || 'Message'
+  const setTag = () => {
+    tag.textContent = (picks.length ? 'Add to T3 Code' : 'T3 Code') + (locked && levels[idx] ? ' · ' + label(levels[idx]) : '')
+  }
+
+  const renderMarks = () => {
+    win.querySelectorAll('.mark').forEach((m) => m.remove())
+    if (state !== 'picking' && state !== 'asking') return
+    picks.forEach((p, i) => {
+      if (!p.el && !p.rect) return
+      const m = document.createElement('div')
+      m.className = 'mark'
+      place(m, p.el ? rectIn(p.el) : p.rect, 2)
+      if (picks.length > 1) { const n = document.createElement('span'); n.className = 'num'; n.textContent = i + 1; m.append(n) }
+      win.append(m)
+    })
+  }
+  const renderChips = () => {
+    chips.textContent = ''
+    picks.forEach((p, i) => {
+      const c = document.createElement('div')
+      c.className = 'chip'
+      if (picks.length > 1) { const n = document.createElement('span'); n.className = 'num'; n.textContent = i + 1; c.append(n) }
+      const av = document.createElement('span')
+      av.className = 'av'
+      av.style.background = p.kind === 'area' ? 'var(--pointer)' : '#4a154b'
+      av.textContent = p.kind === 'area' ? '▢' : '#'
+      const app = document.createElement('span')
+      app.className = 'app'
+      app.textContent = p.kind === 'area' ? 'Area' : 'Chat'
+      const snip = document.createElement('span')
+      snip.className = 'snip'
+      snip.textContent = p.snip
+      const x = document.createElement('button')
+      x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Remove this pick')
+      x.addEventListener('click', (e) => { e.stopPropagation(); picks.splice(i, 1); renderChips(); renderMarks(); input.focus({ preventScroll: true }) })
+      c.append(av, app, snip, x)
+      chips.append(c)
+    })
+  }
+
+  const showAsk = () => {
+    state = 'asking'
+    win.classList.remove('picking')
+    outlineTo(null)
+    box.classList.remove('on')
+    hint.classList.add('gone')
+    renderChips()
+    renderMarks()
+    ask.classList.remove('dim', 'sending')
+    ask.classList.add('on')
+    const last = picks[picks.length - 1]
+    const r = last && (last.el || last.rect) ? (last.el ? rectIn(last.el) : last.rect) : { x: win.clientWidth / 2 - 190, y: 110, w: 380, h: 0 }
+    const w = Math.min(380, win.clientWidth - 24), h = ask.offsetHeight
+    const left = Math.max(12, Math.min(r.x + 12, win.clientWidth - w - 12))
+    let top = r.y + r.h + 10
+    if (top + h > win.clientHeight - 8) top = Math.max(12, r.y - h - 10)
+    if (top + h > win.clientHeight - 8) top = Math.max(12, win.clientHeight - h - 12)
+    Object.assign(ask.style, { left: left + 'px', top: top + 'px' })
+    input.focus({ preventScroll: true })
+  }
+  const addPick = (p) => { picks.push(p); showAsk() }
+  const pickEl = (el) => addPick({ kind: 'element', el, snip: el ? el.dataset.snip : 'The whole window', text: el ? textOf(el) : '' })
 
   const startPicking = () => {
     if (state === 'thread') reset()
+    clearTimeout(keptTimer)
+    const fromAsk = state === 'asking'
     state = 'picking'
     win.classList.add('picking')
     hint.classList.add('gone')
-    ask.classList.remove('on', 'sending')
+    if (fromAsk) ask.classList.add('dim'); else ask.classList.remove('on')
+    levels = []; idx = -1; locked = false
+    setTag()
     outlineTo(null)
+    renderMarks()
   }
-  const cancel = () => {
-    state = 'idle'; picked = hovered = null
+  const toIdle = () => {
+    clearTimeout(keptTimer)
+    state = 'idle'; picks = []; input.value = ''; drag = null
     win.classList.remove('picking')
-    ask.classList.remove('on', 'sending')
+    ask.classList.remove('on', 'sending', 'dim')
+    box.classList.remove('on')
     outlineTo(null)
+    renderMarks()
+    hintDesk.innerHTML = hintIdle
     hint.classList.remove('gone')
+  }
+  // Esc in pick mode: back to the question if there is one.
+  const cancelPicking = () => { drag = null; box.classList.remove('on'); if (picks.length) showAsk(); else toIdle() }
+  // Esc or a click away: keep the question for 60 s when there is something worth keeping.
+  const closeAsk = () => {
+    if (!input.value.trim() && picks.length < 2) { toIdle(); return }
+    state = 'kept'
+    ask.classList.remove('on')
+    renderMarks()
+    hintDesk.innerHTML = 'Question kept for 60 s · press <kbd>⌃</kbd> <kbd>Space</kbd> to add to it'
+    hint.classList.remove('gone')
+    keptTimer = setTimeout(() => { if (state === 'kept') toIdle() }, 60000)
   }
   const reset = () => {
     thread.classList.remove('on')
     thread.querySelectorAll('.step').forEach((s) => s.classList.remove('on'))
-    input.value = ''
-    cancel()
-  }
-
-  const pick = (el) => {
-    picked = el
-    state = 'asking'
-    win.classList.remove('picking')
-    outlineTo(el)
-    snip.textContent = el ? el.dataset.snip : 'The whole window'
-    const r = el ? rectIn(el) : { x: win.clientWidth / 2 - 190, y: 120, w: 380, h: 0 }
-    const w = Math.min(380, win.clientWidth - 24)
-    let left = Math.max(12, Math.min(r.x + 12, win.clientWidth - w - 12))
-    let top = r.y + r.h + 10
-    if (top + 110 > win.clientHeight) top = Math.max(12, r.y - 110)
-    Object.assign(ask.style, { left: left + 'px', top: top + 'px' })
-    ask.classList.add('on')
-    input.focus({ preventScroll: true })
+    toIdle()
   }
 
   const send = () => {
@@ -441,37 +565,93 @@ Pointed at: "Started right…"</div>
       state = 'thread'
       ask.classList.remove('on', 'sending')
       outlineTo(null)
+      renderMarks()
       thread.querySelector('.t-title').textContent = q.length > 26 ? q.slice(0, 25) + '…' : q
       thread.querySelector('.t-q').textContent = q
-      const text = picked ? picked.dataset.text : ''
       const ctx = thread.querySelector('.t-ctx')
       ctx.textContent = ''
       const line = (k, v) => { const b = document.createElement('b'); b.textContent = k; ctx.append(b, ' ' + v + '\n') }
+      const quote = (t, n) => '"' + (t.length > n ? t.slice(0, n - 2) + '…' : t) + '"'
       ctx.append('<screen_context source="T3 Point">\n')
-      line('App:', 'Chat')
-      line('Window:', '#checkout-alerts')
-      if (text) line('Pointed at:', '"' + (text.length > 110 ? text.slice(0, 108) + '…' : text) + '"')
-      line('Screenshot:', '~/.t3point/captures/…png')
+      if (picks.length <= 1) {
+        const p = picks[0]
+        line('App:', 'Chat')
+        line('Window:', '#checkout-alerts')
+        if (p && p.text) line(p.kind === 'area' ? 'Inside the area:' : 'Pointed at:', quote(p.text, 110))
+        line('Screenshot:', '~/.t3point/captures/…png')
+      } else {
+        picks.forEach((p, i) => {
+          const b = document.createElement('b')
+          b.textContent = '## ' + (i + 1) + '. ' + (p.kind === 'area' ? 'An area I boxed' : 'Chat · #checkout-alerts')
+          ctx.append(b, '\n')
+          if (p.text) line(p.kind === 'area' ? 'Inside the area:' : 'Pointed at:', quote(p.text, 70))
+        })
+      }
       thread.classList.add('on')
       thread.querySelectorAll('.step').forEach((s, i) => setTimeout(() => s.classList.add('on'), 700 + i * 650))
     }, 750)
   }
 
+  const step = (delta) => {
+    if (!levels.length) return
+    idx = Math.min(Math.max((idx < 0 ? (delta > 0 ? -1 : 1) : idx) + delta, 0), levels.length - 1)
+    locked = true
+    outlineTo(levels[idx])
+    setTag()
+  }
+  const inside = (el, e) => { const a = el.getBoundingClientRect(); return e.clientX >= a.left && e.clientX <= a.right && e.clientY >= a.top && e.clientY <= a.bottom }
+
+  win.addEventListener('pointerdown', (e) => {
+    if (state !== 'picking' || !e.shiftKey || e.button !== 0) return
+    const r = win.getBoundingClientRect()
+    drag = { x: e.clientX - r.left, y: e.clientY - r.top, rect: null }
+    e.preventDefault()
+  })
   win.addEventListener('pointermove', (e) => {
     if (state !== 'picking') return
-    const r = win.getBoundingClientRect()
-    tag.style.left = e.clientX - r.left + 14 + 'px'
-    tag.style.top = e.clientY - r.top + 16 + 'px'
-    const el = pickable(e.target)
-    if (el !== hovered) { hovered = el; outlineTo(el) }
+    const r = win.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top
+    tag.style.left = x + 14 + 'px'
+    tag.style.top = y + 16 + 'px'
+    if (drag) {
+      drag.rect = { x: Math.min(drag.x, x), y: Math.min(drag.y, y), w: Math.abs(x - drag.x), h: Math.abs(y - drag.y) }
+      place(box, drag.rect, 0)
+      box.classList.add('on')
+      outlineTo(null)
+      tag.textContent = 'Area  ' + Math.round(drag.rect.w) + ' × ' + Math.round(drag.rect.h)
+      return
+    }
+    if (locked && levels[idx] && inside(levels[idx], e)) return
+    levels = chainFrom(e.target)
+    idx = levels.findIndex((n) => n.hasAttribute('data-pick'))
+    locked = false
+    outlineTo(levels[idx])
+    setTag()
   })
-  win.addEventListener('pointerleave', () => { if (state === 'picking') { hovered = null; outlineTo(null) } })
+  window.addEventListener('pointerup', () => {
+    if (!drag) return
+    const rect = drag.rect
+    drag = null
+    box.classList.remove('on')
+    if (!rect || rect.w < 8 || rect.h < 8) { setTag(); return }
+    draggedAt = performance.now()
+    const hits = outermost([...win.querySelectorAll('.pane [data-pick]')].filter((n) => {
+      const a = rectIn(n), cx = a.x + a.w / 2, cy = a.y + a.h / 2
+      return cx >= rect.x && cx <= rect.x + rect.w && cy >= rect.y && cy <= rect.y + rect.h
+    }))
+    addPick({
+      kind: 'area', rect,
+      snip: hits.length ? hits[0].dataset.snip + (hits.length > 1 ? ' +' + (hits.length - 1) + ' more' : '') : 'An empty patch of the window',
+      text: hits.map((n) => n.dataset.text).join('\n'),
+    })
+  })
+  win.addEventListener('pointerleave', () => { if (state === 'picking' && !drag && !locked) { levels = []; idx = -1; outlineTo(null) } })
   win.addEventListener('click', (e) => {
-    if (state !== 'picking' || e.target === hint || hint.contains(e.target)) return
+    if (state !== 'picking' || hint.contains(e.target)) return
+    if (performance.now() - draggedAt < 400) return
     e.preventDefault()
-    pick(pickable(e.target))
+    pickEl(locked ? levels[idx] : chainFrom(e.target).find((n) => n.hasAttribute('data-pick')) || null)
   })
-  win.addEventListener('contextmenu', (e) => { if (state === 'picking') { e.preventDefault(); cancel() } })
+  win.addEventListener('contextmenu', (e) => { if (state === 'picking') { e.preventDefault(); cancelPicking() } })
   hint.addEventListener('click', (e) => {
     e.stopPropagation()
     startPicking()
@@ -479,17 +659,29 @@ Pointed at: "Started right…"</div>
     tag.style.left = r.left - w.left + r.width / 2 + 'px'
     tag.style.top = r.bottom - w.top + 12 + 'px'
   })
+  ask.querySelector('.plus').addEventListener('click', (e) => { e.stopPropagation(); startPicking() })
   form.addEventListener('submit', (e) => { e.preventDefault(); send() })
   thread.querySelector('.again').addEventListener('click', (e) => { e.stopPropagation(); reset() })
-  document.addEventListener('pointerdown', (e) => { if (state === 'asking' && !ask.contains(e.target) && !win.contains(e.target)) cancel() })
+  document.addEventListener('pointerdown', (e) => { if (state === 'asking' && !ask.contains(e.target)) closeAsk() })
 
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && (e.code === 'Space' || e.key === ' ')) {
       e.preventDefault()
-      if (state === 'picking' || state === 'asking') cancel()
-      else { startPicking(); win.scrollIntoView({ behavior: 'smooth', block: 'center' }) }
-    } else if (e.key === 'Escape' && (state === 'picking' || state === 'asking')) {
-      cancel()
+      if (state === 'picking') cancelPicking()
+      else {
+        const scroll = state === 'idle' || state === 'thread'
+        startPicking()
+        if (scroll) win.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    } else if (e.key === 'Escape') {
+      if (state === 'picking') cancelPicking()
+      else if (state === 'asking') closeAsk()
+    } else if (state === 'picking' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault()
+      step(e.key === 'ArrowUp' ? 1 : -1)
+    } else if (state === 'picking' && e.key === 'Enter') {
+      e.preventDefault()
+      pickEl(levels[idx] || null)
     }
   })
 })()
