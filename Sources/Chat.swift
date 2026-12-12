@@ -65,59 +65,186 @@ final class ChatModel: ObservableObject {
         context = nil
         busy = true
         startedAt = Date()
+        lastProgress = Date()
+        resetReveal()
+        activity = nil
         stopReason = nil
         sendCount += 1
         let turn = sendCount
         let threadId = self.threadId, title = self.title, config = self.config
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = T3.chat(threadId: threadId, message: message, title: title, config: config) { process in
-                DispatchQueue.main.async {
-                    guard turn == self.sendCount else { return }
-                    self.process = process
-                    if self.stopReason != nil { process.terminate() }
+            guard let watcher = RunWatcher() else {
+                // T3's database isn't readable as expected: wait for the whole reply instead.
+                let result = T3.chat(threadId: threadId, message: message, title: title, config: config) { process in
+                    DispatchQueue.main.async { if turn == self.sendCount { self.process = process } }
                 }
+                DispatchQueue.main.async { if turn == self.sendCount { self.finish(result) } }
+                return
             }
-            DispatchQueue.main.async { self.finish(result) }
+            switch T3.post(threadId: threadId, message: message, title: title, config: config) {
+            case .failure(let failure):
+                DispatchQueue.main.async { if turn == self.sendCount { self.finish(.failure(failure)) } }
+            case .success(let posted):
+                DispatchQueue.main.async { if turn == self.sendCount { self.threadId = posted.threadId } }
+                self.follow(posted.runId, with: watcher, turn: turn)
+            }
         }
+        // The fallback path can't see progress, so it gets a plain deadline.
         let timeout = config.chatTimeoutSeconds ?? 45
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(timeout)) {
-            if self.busy, turn == self.sendCount { self.stop(reason: "No answer after \(timeout) seconds.") }
+            if self.busy, turn == self.sendCount, self.process != nil { self.stop(reason: "No answer after \(timeout) seconds.") }
         }
     }
 
+    /// The reply so far, as shown: it trails what T3 has sent (`received`) and catches up smoothly.
+    @Published var shownText = ""
+    @Published var activity: String?
+    private var received = ""
+    private var revealTimer: Timer?
+    /// Runs once the shown text has caught up with a finished reply.
+    private var whenRevealed: (() -> Void)?
+    private var lastProgress = Date()
     private var process: Process?
     private var stopReason: String?
     private var sendCount = 0
 
-    /// Stops waiting. The thread keeps running in T3 Code, where the answer will land.
+    /// Polls the run ~8 times a second, publishing the reply as it grows, until it ends, the user stops it,
+    /// or nothing changes for `chatTimeoutSeconds`.
+    private func follow(_ runId: String, with watcher: RunWatcher, turn: Int) {
+        let timeout = TimeInterval(config.chatTimeoutSeconds ?? 45)
+        let sent = DispatchQueue.main.sync { self.startedAt }
+        var firstText: Date?
+        var last: RunWatcher.Snapshot?
+        while true {
+            let stopped: String? = DispatchQueue.main.sync {
+                guard turn == self.sendCount else { return "" }
+                if self.stopReason == nil, Date().timeIntervalSince(self.lastProgress) > timeout {
+                    self.stopReason = "Nothing new for \(Int(timeout)) seconds."
+                }
+                return self.stopReason
+            }
+            if let stopped {
+                DispatchQueue.main.async { if turn == self.sendCount, !stopped.isEmpty { self.finishStopped(stopped) } }
+                return
+            }
+            let snap = watcher.snapshot(runId: runId)
+            if firstText == nil, !snap.text.isEmpty {
+                firstText = Date()
+                log(String(format: "T3 Chat: first words after %.1fs", firstText!.timeIntervalSince(sent)))
+            }
+            if snap.isDone {
+                log(String(format: "T3 Chat: %@ after %.1fs, %d characters", snap.status ?? "?", Date().timeIntervalSince(sent), snap.text.count))
+            }
+            if snap != last {
+                last = snap
+                DispatchQueue.main.async {
+                    guard turn == self.sendCount else { return }
+                    self.receive(snap.text)
+                    self.activity = snap.activity
+                    self.lastProgress = Date()
+                }
+            }
+            if snap.isDone {
+                DispatchQueue.main.async { if turn == self.sendCount { self.finish(snap) } }
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.12)
+        }
+    }
+
+    /// Stops waiting. The thread keeps running in T3 Code, where the rest of the answer will land.
     func stop(reason: String = "Stopped waiting.") {
         guard busy else { return }
+        if let done = whenRevealed {
+            // The reply is complete and still being revealed: show the rest now.
+            shownText = received
+            whenRevealed = nil
+            done()
+            return
+        }
         stopReason = reason
         process?.terminate()
     }
 
-    private func finish(_ result: Result<T3.ChatReply, T3.Failure>) {
-        process = nil
-        if let reason = stopReason {
-            stopReason = nil
-            let note = reason + " It's still running in T3 Code: open it there to see the answer."
-            guard threadId == nil else {
-                busy = false
-                messages.append(ChatMessage(role: .notice, text: note))
-                return
-            }
-            let since = startedAt, config = self.config
-            DispatchQueue.global(qos: .userInitiated).async {
-                let id = T3.newestThread(project: config.chatProject ?? config.project, since: since, config: config)
-                DispatchQueue.main.async {
-                    self.threadId = id
-                    self.busy = false
-                    self.messages.append(ChatMessage(role: .notice, text: note))
-                }
-            }
+    // MARK: Smooth reveal
+
+    /// T3 sends a streaming reply in chunks about a second apart. Each chunk is revealed over about that
+    /// long, so text flows instead of jumping a paragraph at a time.
+    private func receive(_ text: String) {
+        received = text
+        if !received.hasPrefix(shownText) { shownText = String(received.commonPrefix(with: shownText)) }
+        guard revealTimer == nil, shownText.count < received.count || whenRevealed != nil else { return }
+        revealTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.revealTick() }
+    }
+
+    private func revealTick() {
+        let shown = shownText.count, total = received.count
+        if shown < total {
+            // ~0.8 s to catch up while streaming, ~0.25 s once the reply is complete.
+            let frames: Double = whenRevealed == nil ? 24 : 8
+            shownText = String(received.prefix(shown + max(1, Int((Double(total - shown) / frames).rounded(.up)))))
             return
         }
+        revealTimer?.invalidate()
+        revealTimer = nil
+        if let done = whenRevealed {
+            whenRevealed = nil
+            done()
+        }
+    }
+
+    private func resetReveal() {
+        revealTimer?.invalidate()
+        revealTimer = nil
+        whenRevealed = nil
+        received = ""
+        shownText = ""
+    }
+
+    private func endTurn() {
         busy = false
+        resetReveal()
+        activity = nil
+        process = nil
+        stopReason = nil
+        focusTick += 1
+    }
+
+    private func finishStopped(_ reason: String) {
+        if !received.isEmpty { messages.append(ChatMessage(role: .assistant, text: received)) }
+        messages.append(ChatMessage(role: .notice, text: reason + " It's still running in T3 Code: open it there to see the rest."))
+        endTurn()
+    }
+
+    private func finish(_ snap: RunWatcher.Snapshot) {
+        whenRevealed = { [weak self] in self?.commit(snap) }
+        activity = nil
+        receive(snap.text)
+    }
+
+    private func commit(_ snap: RunWatcher.Snapshot) {
+        if !snap.text.isEmpty { messages.append(ChatMessage(role: .assistant, text: snap.text)) }
+        switch snap.status {
+        case "failed":
+            messages.append(ChatMessage(role: .notice, text: snap.error ?? "The run failed."))
+        case "cancelled", "interrupted", "rolled_back":
+            messages.append(ChatMessage(role: .notice, text: "The run was stopped in T3 Code."))
+        default:
+            if snap.waitingForAnswer {
+                messages.append(ChatMessage(role: .notice, text: "The agent is waiting for an answer or an approval. Open the thread in T3 Code to give it."))
+            } else if snap.text.isEmpty {
+                messages.append(ChatMessage(role: .notice, text: "No reply text."))
+            }
+        }
+        endTurn()
+    }
+
+    /// The fallback path: `t3 --wait` returned the whole reply.
+    private func finish(_ result: Result<T3.ChatReply, T3.Failure>) {
+        if let reason = stopReason {
+            finishStopped(reason)
+            return
+        }
         switch result {
         case .success(let reply):
             threadId = reply.threadId
@@ -130,7 +257,7 @@ final class ChatModel: ObservableObject {
             log("T3 Chat: \(failure.description)")
             messages.append(ChatMessage(role: .notice, text: failure.description))
         }
-        focusTick += 1
+        endTurn()
     }
 
     static func chipLabel(_ ctx: ScreenContext) -> String {
@@ -288,7 +415,12 @@ struct ChatView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ForEach(model.messages) { MessageRow(message: $0) }
-                    if model.busy { Thinking(startedAt: model.startedAt) }
+                    if model.busy {
+                        if !model.shownText.isEmpty { Answer(text: model.shownText) }
+                        if model.shownText.isEmpty || model.activity != nil {
+                            Thinking(startedAt: model.startedAt, activity: model.activity)
+                        }
+                    }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.horizontal, 18)
@@ -296,6 +428,7 @@ struct ChatView: View {
             }
             .onChange(of: model.messages.count) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: model.busy) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: model.shownText) { proxy.scrollTo("end", anchor: .bottom) }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
         }
     }
@@ -479,12 +612,13 @@ private struct Answer: View {
 
 private struct Thinking: View {
     let startedAt: Date
+    let activity: String?
 
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            TimelineView(.periodic(from: .now, by: 0.1)) { context in
-                Text("Thinking… \(String(format: "%.1f", context.date.timeIntervalSince(startedAt)))s")
+            TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                Text("\(activity ?? "Thinking")… \(Int(context.date.timeIntervalSince(startedAt)))s")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()

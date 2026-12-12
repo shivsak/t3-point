@@ -347,8 +347,22 @@ if CommandLine.arguments.contains("--capture") {
 // One copy at a time, and the newest wins: macOS relaunches the app after a permission change, and only a
 // fresh process sees the new permission. Test runs with --steps or --demo leave the real copy alone.
 let testRun = CommandLine.arguments.contains { $0 == "--steps" || $0 == "--demo" }
+/// A copy started with --steps or --demo, judged from its command line.
+func isTestRun(pid: pid_t) -> Bool {
+    let ps = Process()
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-o", "args=", "-p", String(pid)]
+    let out = Pipe()
+    ps.standardOutput = out
+    guard (try? ps.run()) != nil else { return false }
+    let args = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    ps.waitUntilExit()
+    return args.contains("--steps") || args.contains("--demo")
+}
+
 if !testRun {
-    for other in NSRunningApplication.runningApplications(withBundleIdentifier: "dev.shiv.t3point") where other != .current {
+    for other in NSRunningApplication.runningApplications(withBundleIdentifier: "dev.shiv.t3point")
+    where other != .current && !isTestRun(pid: other.processIdentifier) {
         log("T3 Point: quitting the older copy (pid \(other.processIdentifier))")
         other.terminate()
     }

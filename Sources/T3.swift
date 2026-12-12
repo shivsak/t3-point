@@ -188,21 +188,38 @@ enum T3 {
     }
 
     struct ChatReply { let threadId: String; let text: String; let waitingForAnswer: Bool }
+    struct Posted { let threadId: String; let runId: String }
+
+    /// Starts a chat thread (no `threadId`) or continues one without waiting: returns as soon as T3 has the
+    /// message, with the run to follow (see `RunWatcher`).
+    static func post(threadId: String?, message: String, title: String, config: Config) -> Result<Posted, Failure> {
+        withRetry(chatArgs(threadId: threadId, title: title, config: config, wait: false), input: message, config: config).flatMap { status, json in
+            guard status == 0, let id = (json["threadId"] as? String) ?? threadId, let runId = json["runId"] as? String else {
+                let error = (json["error"] as? String) ?? ((json["error"] as? [String: Any])?["message"] as? String)
+                return .failure(.failed(error ?? "t3 gave no run id"))
+            }
+            return .success(Posted(threadId: id, runId: runId))
+        }
+    }
+
+    private static func chatArgs(threadId: String?, title: String, config: Config, wait: Bool) -> [String] {
+        var args: [String]
+        if let threadId {
+            args = ["thread", "send", threadId, "-"]
+        } else {
+            let choice = config.chatChoice
+            args = ["thread", "start", config.chatProject ?? config.project, "-", "--title", title, "--generate-title",
+                    "--provider", choice.provider, "--model", choice.model]
+            for (key, value) in (choice.options ?? [:]).sorted(by: { $0.key < $1.key }) { args += ["--option", "\(key)=\(value)"] }
+        }
+        return args + (wait ? ["--wait", "--json"] : ["--json"])
+    }
 
     /// Starts a chat thread (no `threadId`) or continues one, and waits for the reply. `launched` gets the
     /// waiting `t3` process, so the caller can stop waiting; the thread itself keeps running in T3.
     static func chat(threadId: String?, message: String, title: String, config: Config,
                      launched: @escaping (Process) -> Void = { _ in }) -> Result<ChatReply, Failure> {
-        let args: [String]
-        if let threadId {
-            args = ["thread", "send", threadId, "-", "--wait", "--json"]
-        } else {
-            let choice = config.chatChoice
-            var start = ["thread", "start", config.chatProject ?? config.project, "-", "--title", title, "--generate-title",
-                         "--provider", choice.provider, "--model", choice.model]
-            for (key, value) in (choice.options ?? [:]).sorted(by: { $0.key < $1.key }) { start += ["--option", "\(key)=\(value)"] }
-            args = start + ["--wait", "--json"]
-        }
+        let args = chatArgs(threadId: threadId, title: title, config: config, wait: true)
         return withRetry(args, input: message, config: config, launched: launched).flatMap { status, json in
             guard let id = (json["threadId"] as? String) ?? threadId else { return .failure(.failed("t3 gave no thread id")) }
             let reply = (json["reply"] as? String) ?? ""
@@ -216,22 +233,6 @@ enum T3 {
     }
 
     /// Runs `t3` and parses its JSON. When T3 Code isn't open, opens it and retries for ~18 s.
-    /// The newest thread in `project` created after `since`: how a chat finds its thread after it stopped
-    /// waiting before `t3` printed the id. Matched by time because T3 may already have retitled it.
-    static func newestThread(project: String, since: Date, config: Config) -> String? {
-        guard let (status, out, _) = exec(["thread", "list", "--project", project, "--json"], input: "", config: config),
-              status == 0, let json = try? JSONSerialization.jsonObject(with: out) else { return nil }
-        let threads = (json as? [[String: Any]]) ?? ((json as? [String: Any])?["threads"] as? [[String: Any]]) ?? []
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return threads
-            .compactMap { t -> (String, Date)? in
-                guard let id = t["threadId"] as? String, let created = (t["createdAt"] as? String).flatMap(iso.date) else { return nil }
-                return created >= since.addingTimeInterval(-2) ? (id, created) : nil
-            }
-            .max { $0.1 < $1.1 }?.0
-    }
-
     private static func withRetry(_ args: [String], input: String, config: Config,
                                   launched: @escaping (Process) -> Void = { _ in }) -> Result<(Int32, [String: Any]), Failure> {
         let first = run(args, input: input, config: config, launched: launched)
