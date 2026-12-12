@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.shiv.t3point</string>
+  <key>ProgramArguments</key>
+  <array><string>/Users/shivsakhuja/Applications/T3 Point.app/Contents/MacOS/T3Point</string></array>
+  <key>RunAtLoad</key><true/>
+  <!-- Restart after a crash; stay off after Quit from the menu (a clean exit). -->
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardErrorPath</key><string>/Users/shivsakhuja/.t3point/t3point.log</string>
+</dict>
+</plist>

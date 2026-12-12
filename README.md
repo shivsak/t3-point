@@ -23,6 +23,10 @@
 
 Each rebuild is a new ad-hoc signature, so macOS forgets the permissions. Switch T3 Point off and on again in both lists after a rebuild.
 
+## Always on
+
+`dev.shiv.t3point.plist` is a LaunchAgent (copy in `~/Library/LaunchAgents/`). It starts T3 Point at login and restarts it after a crash. **Quit** from the menu keeps it off until the next login. The menu's "Open at login" switch is a separate mechanism, so leave it off. To turn always-on off: `launchctl bootout gui/$(id -u)/dev.shiv.t3point` and delete the plist.
+
 ## Settings
 
 `~/.config/t3-point/config.json`:
