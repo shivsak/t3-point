@@ -15,8 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
+        installEditMenu()
         registerHotKey()
         Screenshots.prune()
+        log("T3 Point started: Accessibility \(AXIsProcessTrusted() ? "on" : "OFF"), Screen Recording \(CGPreflightScreenCaptureAccess() ? "on" : "OFF")")
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
 
@@ -30,68 +32,151 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let v = numbers(after: "--demo", 2) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                self.openSession(at: CGPoint(x: v[0], y: v[1]), target: nil, prefill: text)
+                self.addSelection(CGPoint(x: v[0], y: v[1]), .element(frame: nil, chosen: nil))
+                if let text { self.session?.setText(text) }
             }
         }
-        if let v = numbers(after: "--pick-demo", 4) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                self.pickDemo(CGPoint(x: v[0], y: v[1]), CGPoint(x: v[2], y: v[3]), text: text)
-            }
+        if let i = args.firstIndex(of: "--steps"), i + 1 < args.count {
+            let steps = args[i + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.runSteps(steps) }
         }
+    }
+
+    /// ⌘V, ⌘C, ⌘X, ⌘A and undo in the question box. The menu bar never shows (menu-bar app), but its
+    /// shortcuts still work, and Wispr Flow pastes its dictation with ⌘V.
+    private func installEditMenu() {
+        let main = NSMenu()
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        NSApp.mainMenu = main
     }
 
     private func registerHotKey() {
         hotKey = nil
         hotKey = HotKey(spec: config.hotkey) { [weak self] in self?.pointAtMouse() }
-        if hotKey == nil { NSLog("T3 Point: could not register shortcut \(config.hotkey)") }
+        if hotKey == nil { log("T3 Point: could not register shortcut \(config.hotkey)") }
     }
 
-    /// The shortcut: start pick mode. Pressing it again (or Esc) backs out.
+    /// The shortcut: start pick mode, adding to the open (or recently closed) question if there is one.
+    /// Pressing it again while picking backs out.
     @objc func pointAtMouse() {
-        if let open = session { open.close(); return }
         if let picking = picker { picking.cancel(); return }
+        startPicking()
+    }
+
+    @discardableResult
+    private func startPicking(interceptInput: Bool = true) -> Picker? {
+        if let picker { return picker }
+        let existing = session.flatMap { $0.isSubmitting ? nil : $0 }
+        existing?.beginPicking()
         let p = Picker()
-        p.onPick = { [weak self] point, frame in
+        p.title = existing == nil ? "T3 Code" : "Add to T3 Code"
+        p.onPick = { [weak self] point, selection in
             self?.picker = nil
-            self?.openSession(at: point, target: frame)
+            self?.addSelection(point, selection)
         }
-        p.onCancel = { [weak self] in self?.picker = nil }
-        if p.start() {
+        p.onCancel = { [weak self] in
+            self?.picker = nil
+            self?.session?.endPicking()
+        }
+        if p.start(interceptInput: interceptInput) {
             picker = p
-        } else {
-            // No Accessibility permission, so clicks can't be caught: use what is under the pointer now.
-            NSLog("T3 Point: pick mode needs Accessibility; using the element under the pointer")
-            openSession(at: Coords.toTopLeft(NSEvent.mouseLocation), target: nil)
+            return p
         }
+        // No Accessibility permission, so clicks can't be caught: use what is under the pointer now.
+        log("T3 Point: pick mode needs Accessibility; using the element under the pointer")
+        addSelection(Coords.toTopLeft(NSEvent.mouseLocation), .element(frame: nil, chosen: nil))
+        return nil
     }
 
     /// `point` is in top-left coordinates.
-    private func openSession(at point: CGPoint, target: CGRect?, prefill: String? = nil) {
-        session?.close()
-        let s = PointSession(config: config, pointer: NSPoint(x: point.x, y: Coords.primaryHeight - point.y))
+    private func addSelection(_ point: CGPoint, _ selection: Selection) {
+        if let s = session, !s.isSubmitting {
+            s.add(at: point, selection)
+            return
+        }
+        let s = PointSession(config: config)
         s.onClose = { [weak self, weak s] in
             if let self, self.session === s { self.session = nil }
         }
-        s.prefill = prefill
+        s.onAddRequest = { [weak self] in self?.startPicking() }
         s.passive = CommandLine.arguments.contains("--passive")
-        s.initialTarget = target
         session = s
-        s.start()
+        s.add(at: point, selection)
     }
 
-    /// --pick-demo X1 Y1 X2 Y2: pick mode without touching the real mouse; hover at X1,Y1, then click at X2,Y2.
-    private func pickDemo(_ a: CGPoint, _ b: CGPoint, text: String?) {
-        let p = Picker()
-        picker = p
-        p.onPick = { [weak self] point, frame in
-            self?.picker = nil
-            self?.openSession(at: point, target: frame, prefill: text)
+    @objc private func discardDraft() { session?.close() }
+
+    /// --steps "move:X,Y; up; click:X,Y; area:X1,Y1,X2,Y2; shot:…; type:text; hide; esc; focus; wait; snap:/path.png; quit"
+    /// drives pick mode and the question box without the real mouse or keyboard, one step every 1.2 s.
+    private func runSteps(_ spec: String) {
+        let steps = spec.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        func run(_ i: Int) {
+            guard i < steps.count else { return }
+            let parts = steps[i].split(separator: ":", maxSplits: 1).map(String.init)
+            let arg = parts.count > 1 ? parts[1] : ""
+            let n = arg.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            func pt(_ k: Int) -> CGPoint { CGPoint(x: n[k], y: n[k + 1]) }
+            log("T3 Point step: \(steps[i])")
+            switch parts[0] {
+            case "move" where n.count == 2: startPicking(interceptInput: false)?.simulateMove(to: pt(0))
+            case "up": picker?.simulateStep(+1)
+            case "down": picker?.simulateStep(-1)
+            case "click" where n.count == 2: startPicking(interceptInput: false)?.simulateClick(at: pt(0))
+            case "area" where n.count == 4, "shot" where n.count == 4:
+                let p = startPicking(interceptInput: false)
+                p?.simulateDrag(from: pt(0), to: pt(2), mode: parts[0] == "area" ? .area : .screenshot)
+                p?.simulateRelease(at: pt(2))
+            case "esc":
+                if let picker { picker.simulateCancel() } else { session?.hide(restoreFocus: true) }
+            case "cmd" where arg.count == 1:
+                if let window = NSApp.keyWindow, let event = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: arg, charactersIgnoringModifiers: arg,
+                    isARepeat: false, keyCode: 0) {
+                    NSApp.sendEvent(event)
+                }
+            case "type": session?.setText(arg)
+            case "hide": session?.hide(restoreFocus: false)
+            case "show": session?.show()
+            case "focus": logFocus()
+            case "wait": break
+            case "message": log("T3 Point message:\n\(session?.messagePreview ?? "(no question open)")")
+            case "snap": break  // a marker in the log: whoever runs the steps takes the screenshot
+            case "quit": NSApp.terminate(nil)
+            default: log("T3 Point: unknown step \(steps[i])")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { run(i + 1) }
         }
-        _ = p.start(interceptInput: false)
-        p.simulateMove(to: a)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            p.simulateMove(to: b)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { p.simulatePick(at: b) }
+        run(0)
+    }
+
+    /// Logs what the system thinks is focused, as dictation tools see it.
+    private func logFocus() {
+        let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+            log("T3 Point focus: box text \"\(editor.string)\", selected \(editor.selectedRange())")
+        }
+        DispatchQueue.global().async {
+            let system = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(system, 1)
+            var role = "none"
+            if let focused = Capture.element(system, kAXFocusedUIElementAttribute) {
+                var pid: pid_t = 0
+                AXUIElementGetPid(focused, &pid)
+                let app = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "pid \(pid)"
+                role = "\(Capture.string(focused, kAXRoleAttribute) ?? "?") in \(app)"
+            }
+            log("T3 Point focus: frontmost app \(front); focused element \(role)")
         }
     }
 
@@ -107,6 +192,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let warn = NSMenuItem(title: "⚠︎ \(shortcut) is taken by another app", action: nil, keyEquivalent: "")
             warn.isEnabled = false
             menu.addItem(warn)
+        }
+        if let s = session, !s.isVisible {
+            let discard = NSMenuItem(title: "Discard unsent question", action: #selector(discardDraft), keyEquivalent: "")
+            discard.target = self
+            menu.addItem(discard)
         }
         menu.addItem(.separator())
 
@@ -171,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
             else { try SMAppService.mainApp.register() }
-        } catch { NSLog("T3 Point: login item: \(error)") }
+        } catch { log("T3 Point: login item: \(error)") }
     }
 
     @objc private func editConfig() {
@@ -185,17 +275,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-// --capture: print what T3 Point would send for the element under the pointer, then exit.
+// --capture [--at X Y | --area X1 Y1 X2 Y2] [--screenshot]: print what T3 Point would send, then exit.
 if CommandLine.arguments.contains("--capture") {
     var mouse = Coords.toTopLeft(NSEvent.mouseLocation)
     let a = CommandLine.arguments
     if let i = a.firstIndex(of: "--at"), i + 2 < a.count, let x = Double(a[i + 1]), let y = Double(a[i + 2]) {
         mouse = CGPoint(x: x, y: y)
     }
-    let ctx = Capture.capture(at: mouse, wantScreenshot: CommandLine.arguments.contains("--screenshot"), excludingPID: 0)
+    var ctx: ScreenContext
+    if let i = a.firstIndex(of: "--area"), i + 4 < a.count {
+        let v = a[(i + 1)...(i + 4)].compactMap(Double.init)
+        ctx = Capture.captureArea(CGRect(x: v[0], y: v[1], width: v[2] - v[0], height: v[3] - v[1]), excludingPID: 0)
+    } else {
+        ctx = Capture.capture(at: mouse, wantScreenshot: CommandLine.arguments.contains("--screenshot"), excludingPID: 0)
+    }
     print(Message.build(prompt: "(your question)", context: ctx))
     if let f = ctx.targetFrame { print("\n[target frame] \(f)") }
     exit(0)
+}
+
+// One copy at a time, and the newest wins: macOS relaunches the app after a permission change, and only a
+// fresh process sees the new permission. Test runs with --steps or --demo leave the real copy alone.
+let testRun = CommandLine.arguments.contains { $0 == "--steps" || $0 == "--demo" }
+if !testRun {
+    for other in NSRunningApplication.runningApplications(withBundleIdentifier: "dev.shiv.t3point") where other != .current {
+        log("T3 Point: quitting the older copy (pid \(other.processIdentifier))")
+        other.terminate()
+    }
 }
 
 let app = NSApplication.shared

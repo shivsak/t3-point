@@ -13,6 +13,8 @@ struct Config: Codable {
     var provider: String?
     var model: String?
     var effort: String?
+    /// How long an unsent question and its picks are kept after the box closes. Default 60.
+    var keepDraftSeconds: Int?
 
     static let path = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".config/t3-point/config.json")
@@ -20,7 +22,7 @@ struct Config: Codable {
     static var defaults: Config {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return Config(project: "\(home)/.t3/scratch", hotkey: "control+space", openThread: true, screenshot: true,
-                      t3Path: "\(home)/.t3/bin/t3", provider: nil, model: nil, effort: nil)
+                      t3Path: "\(home)/.t3/bin/t3", provider: nil, model: nil, effort: nil, keepDraftSeconds: nil)
     }
 
     static func load() -> Config {
@@ -41,32 +43,71 @@ struct Config: Codable {
 }
 
 enum Message {
-    static func build(prompt: String, context ctx: ScreenContext) -> String {
+    static func build(prompt: String, context ctx: ScreenContext) -> String { build(prompt: prompt, contexts: [ctx]) }
+
+    static func build(prompt: String, contexts: [ScreenContext]) -> String {
+        guard !contexts.isEmpty else { return prompt }
         var lines: [String] = [prompt, "", "<screen_context source=\"T3 Point\">"]
-        lines.append("I pointed at something on my screen and asked the question above. Here is what was under my pointer.")
-        lines.append("")
+        if contexts.count == 1 {
+            lines.append("I picked something on my screen and asked the question above. Here is what I picked.")
+            lines.append("")
+            lines += section(contexts[0])
+        } else {
+            lines.append("I picked \(contexts.count) things on my screen and asked the question above. Here they are, in the order I picked them.")
+            for (i, ctx) in contexts.enumerated() {
+                lines.append("")
+                lines.append("## \(i + 1). \(heading(ctx))")
+                lines += section(ctx)
+            }
+        }
+        lines.append("</screen_context>")
+        return lines.joined(separator: "\n")
+    }
+
+    private static func heading(_ ctx: ScreenContext) -> String {
+        switch ctx.kind {
+        case .element: return ctx.appName
+        case .area: return "An area I boxed in \(ctx.appName)"
+        case .screenshot: return "A screenshot I boxed"
+        }
+    }
+
+    private static func section(_ ctx: ScreenContext) -> [String] {
+        var lines: [String] = []
         lines.append("App: \(ctx.appName)" + (ctx.bundleID.map { " (\($0))" } ?? ""))
         if let w = ctx.windowTitle { lines.append("Window: \(w)") }
         if let u = ctx.url { lines.append("URL: \(u)") }
-        if !ctx.targetText.isEmpty {
-            let role = ctx.role.map { " (\($0))" } ?? ""
-            lines.append("Pointed at\(role):")
-            lines.append(quote(ctx.targetText))
-        }
-        if let s = ctx.selectedText, s != ctx.targetText {
-            lines.append("Selected text:")
-            lines.append(quote(s))
-        }
-        if let around = ctx.surroundingText {
-            lines.append("Around it:")
-            lines.append(quote(around))
-        }
-        if let shot = ctx.screenshotPath {
-            lines.append("Screenshot of that window (open it if the text above is not enough): \(shot)")
+        switch ctx.kind {
+        case .element:
+            if !ctx.targetText.isEmpty {
+                let role = ctx.role.map { " (\($0))" } ?? ""
+                lines.append("Pointed at\(role):")
+                lines.append(quote(ctx.targetText))
+            }
+            if let s = ctx.selectedText, s != ctx.targetText {
+                lines.append("Selected text:")
+                lines.append(quote(s))
+            }
+            if let around = ctx.surroundingText {
+                lines.append("Around it:")
+                lines.append(quote(around))
+            }
+            if let shot = ctx.screenshotPath {
+                lines.append("Screenshot of that window (open it if the text above is not enough): \(shot)")
+            }
+        case .area:
+            if !ctx.targetText.isEmpty {
+                lines.append("Text inside the area I boxed:")
+                lines.append(quote(ctx.targetText))
+            }
+            if let shot = ctx.screenshotPath { lines.append("Screenshot of exactly that area: \(shot)") }
+        case .screenshot:
+            if let shot = ctx.screenshotPath {
+                lines.append("Screenshot of the area I boxed (open it; this pick is the picture itself): \(shot)")
+            }
         }
         for note in ctx.notes { lines.append("Note: \(note)") }
-        lines.append("</screen_context>")
-        return lines.joined(separator: "\n")
+        return lines
     }
 
     private static func quote(_ text: String) -> String {
@@ -152,3 +193,6 @@ enum T3 {
         }
     }
 }
+
+/// NSLog without format-string parsing, so a % in page text or an error cannot garble or crash it.
+func log(_ message: String) { NSLog("%@", message) }

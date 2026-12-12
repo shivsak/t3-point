@@ -1,8 +1,10 @@
 import AppKit
 import ApplicationServices
 
-/// What was under the pointer when the shortcut was pressed.
+/// One picked thing: what was under the pointer, or what was inside a dragged box.
 struct ScreenContext {
+    enum Kind { case element, area, screenshot }
+    var kind: Kind = .element
     var appName: String = "Unknown app"
     var bundleID: String?
     var appIcon: NSImage?
@@ -30,8 +32,28 @@ enum Capture {
     private static let containerSubroles: Set<String> = ["AXApplicationGroup", "AXTabPanel", "AXContentList", "AXLandmarkMain"]
     private static let editableRoles: Set<String> = ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"]
 
-    /// `point` is in global top-left coordinates.
-    static func capture(at point: CGPoint, wantScreenshot: Bool, excludingPID: pid_t) -> ScreenContext {
+    /// Reads one pick from pick mode. `point` is in global top-left coordinates. The screenshot of a
+    /// dragged box is not taken here: the caller takes it first, while T3 Point's own windows are hidden.
+    static func capture(_ selection: Selection, at point: CGPoint, wantScreenshot: Bool, excludingPID: pid_t) -> ScreenContext {
+        switch selection {
+        case .element(_, let chosen):
+            return capture(at: point, chosen: chosen, wantScreenshot: wantScreenshot, excludingPID: excludingPID)
+        case .area(let rect):
+            return captureArea(rect, excludingPID: excludingPID)
+        case .screenshot(let rect):
+            var ctx = ScreenContext()
+            ctx.kind = .screenshot
+            ctx.targetFrame = rect
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            if let info = topWindow(at: center, excludingPID: excludingPID) {
+                fillApp(&ctx, pid: info.pid, window: info)
+            }
+            return ctx
+        }
+    }
+
+    /// `point` is in global top-left coordinates. `chosen` is a level picked by hand with ↑/↓.
+    static func capture(at point: CGPoint, chosen: AXUIElement? = nil, wantScreenshot: Bool, excludingPID: pid_t) -> ScreenContext {
         var ctx = ScreenContext()
 
         // Find which app owns the window under the pointer first, so Electron and Chrome apps can be
@@ -46,7 +68,7 @@ enum Capture {
 
         var hit: AXUIElement?
         if AXIsProcessTrusted() {
-            hit = hitTest(point, windowPID: windowInfo?.pid, excludingPID: excludingPID)
+            hit = chosen ?? hitTest(point, windowPID: windowInfo?.pid, excludingPID: excludingPID)
         } else {
             ctx.notes.append("T3 Point has no Accessibility permission, so it could not read the element under the pointer.")
         }
@@ -55,17 +77,10 @@ enum Capture {
             var pid: pid_t = 0
             AXUIElementGetPid(hit, &pid)
             if pid != 0 { ctx.pid = pid }
-            readElement(hit, into: &ctx)
+            readElement(hit, into: &ctx, chosen: chosen != nil)
         }
 
-        if let app = NSRunningApplication(processIdentifier: ctx.pid) {
-            ctx.appName = app.localizedName ?? ctx.appName
-            ctx.bundleID = app.bundleIdentifier
-            ctx.appIcon = app.icon
-        } else if let info = windowInfo {
-            ctx.appName = info.owner
-        }
-
+        fillApp(&ctx, pid: ctx.pid, window: windowInfo)
         if ctx.pid != 0 {
             ctx.selectedText = selectedText(pid: ctx.pid)
         }
@@ -78,6 +93,124 @@ enum Capture {
             }
         }
         return ctx
+    }
+
+    private static func fillApp(_ ctx: inout ScreenContext, pid: pid_t, window: WindowInfo?) {
+        if ctx.pid == 0 { ctx.pid = pid }
+        if ctx.windowID == nil { ctx.windowID = window?.id }
+        if ctx.windowTitle == nil { ctx.windowTitle = window?.title }
+        if let app = NSRunningApplication(processIdentifier: ctx.pid) {
+            ctx.appName = app.localizedName ?? ctx.appName
+            ctx.bundleID = app.bundleIdentifier
+            ctx.appIcon = app.icon
+        } else if let window {
+            ctx.appName = window.owner
+        }
+    }
+
+    // MARK: - A dragged box
+
+    /// The text visible inside `rect`, in reading order. It asks what is under a grid of points across the box
+    /// rather than walking the tree: browsers report content scrolled out of view at the edge of the page,
+    /// so a tree walk would sweep in everything above or below the box.
+    static func captureArea(_ rect: CGRect, excludingPID: pid_t) -> ScreenContext {
+        var ctx = ScreenContext()
+        ctx.kind = .area
+        ctx.targetFrame = rect
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let info = topWindow(at: center, excludingPID: excludingPID)
+        if let info { enableAccessibilityTree(pid: info.pid) }
+        fillApp(&ctx, pid: info?.pid ?? 0, window: info)
+        guard AXIsProcessTrusted() else {
+            ctx.notes.append("T3 Point has no Accessibility permission, so only the screenshot of the area is attached.")
+            return ctx
+        }
+        guard let hit = hitTest(center, windowPID: info?.pid, excludingPID: excludingPID) else { return ctx }
+        readWindowDetails(pickTarget(from: hit), into: &ctx)
+
+        // About 8 pt apart down the box (so no line of text is skipped) and 30 pt across, at most ~600 points.
+        let rows = max(1, min(60, Int(rect.height / 8)))
+        let cols = max(1, min(Int(600 / rows), Int(rect.width / 30)))
+        struct Found { let element: AXUIElement; let origin: CGPoint; let texts: [String] }
+        var found: [Found] = []
+        var hits: [AXUIElement] = []
+        let names = [kAXRoleAttribute, kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute, kAXSizeAttribute]
+        for r in 0..<rows {
+            for c in 0..<cols {
+                let p = CGPoint(x: rect.minX + rect.width * (CGFloat(c) + 0.5) / CGFloat(cols),
+                                y: rect.minY + rect.height * (CGFloat(r) + 0.5) / CGFloat(rows))
+                guard let el = hitTest(p, windowPID: info?.pid, excludingPID: excludingPID),
+                      !hits.contains(where: { CFEqual($0, el) }) else { continue }
+                hits.append(el)
+                let a = attributes(el, names)
+                let role = a[kAXRoleAttribute] as? String ?? ""
+                var texts: [String] = []
+                if let v = a[kAXValueAttribute] as? String { texts.append(v) }
+                if let t = a[kAXTitleAttribute] as? String { texts.append(t) }
+                if role != "AXImage" || texts.isEmpty, let d = a[kAXDescriptionAttribute] as? String { texts.append(d) }
+                texts = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && $0.count < 4000 }
+                if texts.isEmpty { continue }
+                found.append(Found(element: el, origin: frame(a)?.origin ?? p, texts: texts))
+            }
+        }
+        // Reading order: top to bottom in 6 pt bands, then left to right.
+        found.sort { a, b in
+            let ra = Int(a.origin.y / 6), rb = Int(b.origin.y / 6)
+            return ra != rb ? ra < rb : a.origin.x < b.origin.x
+        }
+        var parts: [String] = []
+        var seen = Set<String>()
+        for f in found {
+            for t in f.texts where !seen.contains(t) {
+                seen.insert(t)
+                parts.append(t)
+            }
+        }
+        let joined = parts.joined(separator: " ")
+        ctx.targetText = joined.count > 6000 ? String(joined.prefix(6000)) + "…" : joined
+        return ctx
+    }
+
+    // MARK: - Levels for ↑ / ↓
+
+    struct Level { let element: AXUIElement; let frame: CGRect; let label: String }
+    struct Levels { let levels: [Level]; let windowFrame: CGRect?; let auto: Int? }
+
+    /// Everything nested under `point`, smallest first, up to the window. `auto` is the level the
+    /// automatic rule picks (a message, a cell, a paragraph); ↑/↓ moves from there.
+    static func hoverLevels(at point: CGPoint, excludingPID: pid_t) -> Levels? {
+        guard AXIsProcessTrusted() else { return nil }
+        let info = topWindow(at: point, excludingPID: excludingPID)
+        if let pid = info?.pid { enableAccessibilityTree(pid: pid) }
+        guard let hit = hitTest(point, windowPID: info?.pid, excludingPID: excludingPID) else { return nil }
+        let pick = pickTarget(from: hit)
+        let targetFrame = pick.target.flatMap { frame($0) }
+        var levels: [Level] = []
+        var auto: Int?
+        for el in pick.chain {
+            let a = attributes(el, [kAXRoleAttribute, kAXRoleDescriptionAttribute, kAXPositionAttribute, kAXSizeAttribute])
+            let role = a[kAXRoleAttribute] as? String ?? ""
+            if role == "AXApplication" { break }
+            guard let f = frame(a), f.width > 0, f.height > 0 else { continue }
+            var label = (a[kAXRoleDescriptionAttribute] as? String) ?? String(role.dropFirst(2))
+            label = label.prefix(1).uppercased() + label.dropFirst()
+            let level = Level(element: el, frame: f, label: label)
+            // The same box twice is one level, so every ↑ visibly grows. Keep the outer one: it has all the text.
+            if let last = levels.last, sameFrame(last.frame, f, within: pick.windowFrame) {
+                levels[levels.count - 1] = level
+            } else {
+                levels.append(level)
+            }
+            if let targetFrame, sameFrame(targetFrame, f, within: nil) { auto = levels.count - 1 }
+        }
+        return levels.isEmpty ? nil : Levels(levels: levels, windowFrame: pick.windowFrame, auto: auto)
+    }
+
+    private static func sameFrame(_ a: CGRect, _ b: CGRect, within window: CGRect?) -> Bool {
+        var a = a, b = b
+        if let window { a = a.intersection(window); b = b.intersection(window) }
+        if a.isNull || b.isNull { return false }
+        return abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
     }
 
     // MARK: - What is under a point
@@ -100,16 +233,6 @@ enum Capture {
         var inApp: AXUIElement?
         guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &inApp) == .success else { return nil }
         return inApp
-    }
-
-    /// Frame of the thing under the pointer, for the live outline in pick mode. Cheap: no text is read.
-    static func hoverFrame(at point: CGPoint, excludingPID: pid_t) -> CGRect? {
-        guard AXIsProcessTrusted() else { return nil }
-        let info = topWindow(at: point, excludingPID: excludingPID)
-        if let pid = info?.pid { enableAccessibilityTree(pid: pid) }
-        guard let hit = hitTest(point, windowPID: info?.pid, excludingPID: excludingPID),
-              let target = pickTarget(from: hit).target else { return nil }
-        return frame(target)
     }
 
     struct Pick { let chain: [AXUIElement]; let window: AXUIElement?; let windowFrame: CGRect?; let target: AXUIElement? }
@@ -149,20 +272,30 @@ enum Capture {
 
     // MARK: - Element reading
 
-    static func readElement(_ hit: AXUIElement, into ctx: inout ScreenContext) {
-        let pick = pickTarget(from: hit)
-        let chain = pick.chain
-        let window = pick.window
-        if let window, let title = string(window, kAXTitleAttribute), !title.isEmpty { ctx.windowTitle = title }
-
-        // URL: a web area's URL, else the window's document.
-        for el in chain where string(el, kAXRoleAttribute) == "AXWebArea" {
+    /// Window title and URL: a web area's URL, else the window's document.
+    private static func readWindowDetails(_ pick: Pick, into ctx: inout ScreenContext) {
+        if let window = pick.window, let title = string(window, kAXTitleAttribute), !title.isEmpty { ctx.windowTitle = title }
+        for el in pick.chain where string(el, kAXRoleAttribute) == "AXWebArea" {
             if let url = urlString(el, "AXURL") { ctx.url = url; break }
         }
-        if ctx.url == nil, let window {
+        if ctx.url == nil, let window = pick.window {
             ctx.url = urlString(window, "AXDocument") ?? string(window, "AXDocument")
         }
+    }
 
+    /// `chosen`: `hit` is a level picked by hand (maybe a whole table), so read it whole and skip the automatic rule.
+    static func readElement(_ hit: AXUIElement, into ctx: inout ScreenContext, chosen: Bool = false) {
+        let pick = pickTarget(from: hit)
+        readWindowDetails(pick, into: &ctx)
+
+        if chosen {
+            ctx.role = string(hit, kAXRoleAttribute)
+            ctx.targetText = subtreeText(hit, maxNodes: 4000, maxChars: 8000)
+            ctx.targetFrame = frame(hit)
+            return
+        }
+
+        let chain = pick.chain
         guard let target = pick.target else {
             // Pointing at a gap or a whole region: no single thing to name, so send the region's text.
             let text = subtreeText(hit, maxNodes: 600, maxChars: 3000)
@@ -301,6 +434,17 @@ enum Capture {
         return nil
     }
 
+    /// Frame from attributes already read with `attributes(_:_:)`.
+    static func frame(_ a: [String: AnyObject]) -> CGRect? {
+        guard let p = a[kAXPositionAttribute], CFGetTypeID(p) == AXValueGetTypeID(),
+              let s = a[kAXSizeAttribute], CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &point)
+        AXValueGetValue(s as! AXValue, .cgSize, &size)
+        return CGRect(origin: point, size: size)
+    }
+
     static func frame(_ el: AXUIElement) -> CGRect? {
         guard let p = raw(el, kAXPositionAttribute), CFGetTypeID(p) == AXValueGetTypeID(),
               let s = raw(el, kAXSizeAttribute), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
@@ -326,6 +470,18 @@ enum Screenshots {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         task.arguments = ["-x", "-o", "-l", String(windowID), path]
+        do { try task.run() } catch { return nil }
+        task.waitUntilExit()
+        return task.terminationStatus == 0 && FileManager.default.fileExists(atPath: path) ? path : nil
+    }
+
+    /// The pixels inside `rect` (global top-left coordinates). Everything on screen shows, so hide T3 Point's windows first.
+    static func capture(rect: CGRect, label: String) -> String? {
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime])
+        let path = directory.appendingPathComponent("\(stamp)-\(label)-\(Int(rect.width))x\(Int(rect.height)).png").path
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        task.arguments = ["-x", "-R", "\(Int(rect.minX)),\(Int(rect.minY)),\(Int(rect.width)),\(Int(rect.height))", path]
         do { try task.run() } catch { return nil }
         task.waitUntilExit()
         return task.terminationStatus == 0 && FileManager.default.fileExists(atPath: path) ? path : nil
