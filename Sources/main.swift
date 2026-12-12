@@ -4,6 +4,8 @@ import ServiceManagement
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
+    private var chatHotKey: HotKey?
+    private var chat: ChatController?
     private var session: PointSession?
     private var picker: Picker?
     private var config = Config.load()
@@ -60,10 +62,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = main
     }
 
+    private var chatShortcut: String { config.chatHotkey ?? "control+space" }
+
     private func registerHotKey() {
         hotKey = nil
-        hotKey = HotKey(spec: config.hotkey) { [weak self] in self?.pointAtMouse() }
+        chatHotKey = nil
+        hotKey = HotKey(spec: config.hotkey, id: 1) { [weak self] in self?.pointAtMouse() }
         if hotKey == nil { log("T3 Point: could not register shortcut \(config.hotkey)") }
+        chatHotKey = HotKey(spec: chatShortcut, id: 2) { [weak self] in self?.toggleChat() }
+        if chatHotKey == nil { log("T3 Point: could not register chat shortcut \(chatShortcut)") }
+    }
+
+    /// The chat shortcut: show the chat window, or hide it if it is in front.
+    @objc func toggleChat() {
+        if picker != nil { return }
+        chatController().toggle()
+    }
+
+    private func chatController() -> ChatController {
+        if let chat { return chat }
+        let c = ChatController(config: config)
+        chat = c
+        return c
+    }
+
+    /// Settings are also changed by the chat window (its model menu), so read them fresh before changing them.
+    private func changeConfig(_ change: (inout Config) -> Void) {
+        config = Config.load()
+        change(&config)
+        config.save()
+        chat?.update(config: config)
     }
 
     /// The shortcut: start pick mode, adding to the open (or recently closed) question if there is one.
@@ -150,6 +178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "show": session?.show()
             case "focus": logFocus()
             case "wait": break
+            case "chat": chatController().show()
+            case "chattype": chatController().type(arg)
+            case "chatsend": chatController().submit()
+            case "chatnew": chatController().model.newChat()
+            case "chatstop": chatController().model.stop()
+            case "chathide": chatController().hide(restoreFocus: true)
             case "message": log("T3 Point message:\n\(session?.messagePreview ?? "(no question open)")")
             case "snap": break  // a marker in the log: whoever runs the steps takes the screenshot
             case "quit": NSApp.terminate(nil)
@@ -184,6 +218,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        config = Config.load()
+        let chatKey = HotKey.display(chatShortcut)
+        let chatItem = NSMenuItem(title: "Chat  (\(chatKey))", action: #selector(toggleChat), keyEquivalent: "")
+        chatItem.target = self
+        menu.addItem(chatItem)
+        if chatHotKey == nil {
+            let warn = NSMenuItem(title: "⚠︎ \(chatKey) is taken by another app", action: nil, keyEquivalent: "")
+            warn.isEnabled = false
+            menu.addItem(warn)
+        }
+        let model = NSMenuItem(title: "Chat model: \(config.chatChoice.label)", action: nil, keyEquivalent: "")
+        model.isEnabled = false
+        menu.addItem(model)
+        menu.addItem(.separator())
         let shortcut = HotKey.display(config.hotkey)
         let ask = NSMenuItem(title: "Point and ask  (\(shortcut))", action: #selector(pointAtMouse), keyEquivalent: "")
         ask.target = self
@@ -244,8 +292,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return p.contains("/") ? (p as NSString).lastPathComponent : p
     }
 
-    @objc private func toggleOpenThread() { config.openThread.toggle(); config.save() }
-    @objc private func toggleScreenshot() { config.screenshot.toggle(); config.save() }
+    @objc private func toggleOpenThread() { changeConfig { $0.openThread.toggle() } }
+    @objc private func toggleScreenshot() { changeConfig { $0.screenshot.toggle() } }
 
     @objc private func openAccessibility() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
@@ -265,12 +313,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func editConfig() {
+        config = Config.load()
         config.save()
         NSWorkspace.shared.open(Config.path)
     }
 
     @objc private func reloadConfig() {
         config = Config.load()
+        chat?.update(config: config)
         registerHotKey()
     }
 }

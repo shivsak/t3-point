@@ -95,6 +95,22 @@ enum Capture {
         return ctx
     }
 
+    /// The app in front and its focused window, for T3 Chat's context chip. Cheap: no tree walk.
+    static func frontmost(pid: pid_t) -> ScreenContext {
+        var ctx = ScreenContext()
+        fillApp(&ctx, pid: pid, window: nil)
+        guard AXIsProcessTrusted() else { return ctx }
+        enableAccessibilityTree(pid: pid)
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.4)
+        if let window = element(app, kAXFocusedWindowAttribute) {
+            if let title = string(window, kAXTitleAttribute), !title.isEmpty { ctx.windowTitle = title }
+            ctx.url = urlString(window, "AXDocument")
+        }
+        ctx.selectedText = selectedText(pid: pid)
+        return ctx
+    }
+
     private static func fillApp(_ ctx: inout ScreenContext, pid: pid_t, window: WindowInfo?) {
         if ctx.pid == 0 { ctx.pid = pid }
         if ctx.windowID == nil { ctx.windowID = window?.id }

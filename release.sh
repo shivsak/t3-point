@@ -14,7 +14,7 @@ cp Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 for ARCH in arm64 x86_64; do
   swiftc -O -swift-version 5 -target "$ARCH-apple-macos14.0" \
-    -framework AppKit -framework Carbon -framework ApplicationServices -framework ServiceManagement \
+    -framework AppKit -framework Carbon -framework ApplicationServices -framework ServiceManagement -framework SwiftUI -framework Combine \
     Sources/*.swift -o "$OUT/T3Point-$ARCH"
 done
 lipo -create "$OUT/T3Point-arm64" "$OUT/T3Point-x86_64" -output "$APP/Contents/MacOS/T3Point"

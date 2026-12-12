@@ -43,8 +43,8 @@ final class Picker {
     private var dragRect: CGRect?
     /// A modifier held right now, shown on the tag before the drag starts.
     private var heldMode: DragMode?
-    /// ⌃ is still down from the shortcut itself; ignore it until it is let go.
-    private var controlFromShortcut = false
+    /// ⌃ and ⇧ still down from the shortcut itself; each is ignored until it is let go.
+    private var heldFromShortcut: CGEventFlags = []
 
     // The nested things under the pointer, smallest first, and which one is outlined.
     private var levels: [Capture.Level] = []
@@ -71,7 +71,9 @@ final class Picker {
             source = CFMachPortCreateRunLoopSource(nil, tap, 0)
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
-            controlFromShortcut = NSEvent.modifierFlags.contains(.control)
+            let mods = NSEvent.modifierFlags
+            heldFromShortcut = CGEventFlags(rawValue: (mods.contains(.control) ? CGEventFlags.maskControl.rawValue : 0)
+                                                     | (mods.contains(.shift) ? CGEventFlags.maskShift.rawValue : 0))
         }
         active = true
         if interceptInput { moved(to: Coords.toTopLeft(NSEvent.mouseLocation)) }
@@ -153,9 +155,9 @@ final class Picker {
 
     private func modifiersChanged(_ flags: CGEventFlags) {
         guard active else { return }
-        if !flags.contains(.maskControl) { controlFromShortcut = false }
-        let control = flags.contains(.maskControl) && !controlFromShortcut
-        heldMode = control ? .screenshot : flags.contains(.maskShift) ? .area : nil
+        heldFromShortcut = heldFromShortcut.intersection(flags)
+        let mods = flags.subtracting(heldFromShortcut)
+        heldMode = mods.contains(.maskControl) ? .screenshot : mods.contains(.maskShift) ? .area : nil
         updateTag()
     }
 
@@ -165,7 +167,7 @@ final class Picker {
         moveTag(to: p)
         guard let start = pressedAt else { moved(to: p); return }
         if dragMode == nil {
-            let mods = flags.union(pressFlags)
+            let mods = flags.union(pressFlags).subtracting(heldFromShortcut)
             let mode: DragMode? = mods.contains(.maskControl) ? .screenshot : mods.contains(.maskShift) ? .area : nil
             guard let mode, hypot(p.x - start.x, p.y - start.y) > 4 else { return }
             dragMode = mode

@@ -12,7 +12,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
-  -framework AppKit -framework Carbon -framework ApplicationServices -framework ServiceManagement \
+  -framework AppKit -framework Carbon -framework ApplicationServices -framework ServiceManagement -framework SwiftUI -framework Combine \
   Sources/*.swift -o "$APP/Contents/MacOS/T3Point"
 
 IDENTITY=$(security find-identity -p codesigning 2>/dev/null | awk -F'"' '/T3 Point Local Signing/ {split($0, a, " "); print a[2]; exit}')
