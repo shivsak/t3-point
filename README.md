@@ -21,11 +21,15 @@
 2. Allow **Accessibility** (to read what's under the pointer) and **Screen Recording** (for the window screenshot). The menu shows what's missing.
 3. To change the shortcut: menu → Edit settings → `"hotkey"`, then Reload settings.
 
-Each rebuild is a new ad-hoc signature, so macOS forgets the permissions. Switch T3 Point off and on again in both lists after a rebuild.
+Rebuilds keep the permissions: the app is signed with a local certificate (see Signing below), so macOS knows it is the same app.
 
 ## Always on
 
 `dev.shiv.t3point.plist` is a LaunchAgent (copy in `~/Library/LaunchAgents/`). It starts T3 Point at login and restarts it after a crash. **Quit** from the menu keeps it off until the next login. The menu's "Open at login" switch is a separate mechanism, so leave it off. To turn always-on off: `launchctl bootout gui/$(id -u)/dev.shiv.t3point` and delete the plist.
+
+## Icon
+
+Option 5 of 10 ("Ink tile glow"), made with GPT Image 2.6 on fal in the style of `founder-goose/taste/aside`. The artwork is `Resources/AppIcon-artwork.png`; `Resources/AppIcon.icns` is that artwork on Apple's 824 px rounded square inside a 1024 canvas. The other nine options are in `icon-options/` (not in git).
 
 ## Settings
 
@@ -50,6 +54,10 @@ Each rebuild is a new ad-hoc signature, so macOS forgets the permissions. Switch
 - `T3.swift`: `~/.t3/bin/t3 thread start <project> - --title <first line> --generate-title --json` (message on stdin) → `{threadId, projectId, runId}`. Link: `t3code://threads/<~/.t3/userdata/environment-id>/<threadId>` (format from `packages/shared/src/promptLinks.ts` `promptLinkAppPath`). If the CLI can't connect, opens T3 Code and retries for ~18 s.
 - `Message.build`: prompt, then a `<screen_context source="T3 Point">` block (App, Window, URL, Pointed at, Selected text, Around it, Screenshot path, Notes).
 - Test flags: `T3Point --capture [--at X Y] [--screenshot]` prints the message for a point (top-left coords) and exits. `--demo X Y [--demo-text "…"] [--passive]` opens the question box as if X,Y were picked. `--pick-demo X1 Y1 X2 Y2` runs pick mode without the event tap: hover at X1,Y1, then pick X2,Y2. `--passive` doesn't take the keyboard.
+
+## Signing
+
+`build.sh` signs with the "T3 Point Local Signing" certificate in the login keychain (self-signed, made 12 Dec 2026, valid 10 years; the certificate's public half is at `~/.t3point/signing/cert.pem`, the private key lives only in the keychain). The designated requirement is `identifier "dev.shiv.t3point" and certificate leaf = H"954e5d38…"`, so TCC grants survive rebuilds. To recreate it: make a self-signed cert with `extendedKeyUsage = codeSigning`, then `security import <p12> -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign`. Without it, `build.sh` falls back to ad hoc. After a rebuild it restarts the LaunchAgent with `launchctl kickstart -k`.
 
 ## Tested 12 Dec 2026
 
