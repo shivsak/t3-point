@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var hotKey: HotKey?
     private var session: PointSession?
+    private var picker: Picker?
     private var config = Config.load()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -19,13 +20,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
 
-        // --demo X Y: open the input as if the shortcut were pressed with the pointer at X,Y (top-left coordinates).
+        // Demos for screenshots (top-left coordinates). --demo X Y opens the input as if X,Y were clicked.
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--demo"), i + 2 < args.count,
-           let x = Double(args[i + 1]), let y = Double(args[i + 2]) {
+        let text = args.firstIndex(of: "--demo-text").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        func numbers(after flag: String, _ n: Int) -> [Double]? {
+            guard let i = args.firstIndex(of: flag), i + n < args.count else { return nil }
+            let v = args[(i + 1)...(i + n)].compactMap(Double.init)
+            return v.count == n ? v : nil
+        }
+        if let v = numbers(after: "--demo", 2) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                let text = args.firstIndex(of: "--demo-text").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
-                self.point(at: NSPoint(x: x, y: Coords.primaryHeight - y), prefill: text)
+                self.openSession(at: CGPoint(x: v[0], y: v[1]), target: nil, prefill: text)
+            }
+        }
+        if let v = numbers(after: "--pick-demo", 4) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self.pickDemo(CGPoint(x: v[0], y: v[1]), CGPoint(x: v[2], y: v[3]), text: text)
             }
         }
     }
@@ -36,22 +46,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if hotKey == nil { NSLog("T3 Point: could not register shortcut \(config.hotkey)") }
     }
 
-    @objc func pointAtMouse() { point(at: NSEvent.mouseLocation) }
-
-    private func point(at location: NSPoint, prefill: String? = nil) {
-        // The shortcut toggles: pressing it again closes the input.
-        if let open = session {
-            open.close()
-            return
+    /// The shortcut: start pick mode. Pressing it again (or Esc) backs out.
+    @objc func pointAtMouse() {
+        if let open = session { open.close(); return }
+        if let picking = picker { picking.cancel(); return }
+        let p = Picker()
+        p.onPick = { [weak self] point, frame in
+            self?.picker = nil
+            self?.openSession(at: point, target: frame)
         }
-        let s = PointSession(config: config, pointer: location)
+        p.onCancel = { [weak self] in self?.picker = nil }
+        if p.start() {
+            picker = p
+        } else {
+            // No Accessibility permission, so clicks can't be caught: use what is under the pointer now.
+            NSLog("T3 Point: pick mode needs Accessibility; using the element under the pointer")
+            openSession(at: Coords.toTopLeft(NSEvent.mouseLocation), target: nil)
+        }
+    }
+
+    /// `point` is in top-left coordinates.
+    private func openSession(at point: CGPoint, target: CGRect?, prefill: String? = nil) {
+        session?.close()
+        let s = PointSession(config: config, pointer: NSPoint(x: point.x, y: Coords.primaryHeight - point.y))
         s.onClose = { [weak self, weak s] in
             if let self, self.session === s { self.session = nil }
         }
         s.prefill = prefill
         s.passive = CommandLine.arguments.contains("--passive")
+        s.initialTarget = target
         session = s
         s.start()
+    }
+
+    /// --pick-demo X1 Y1 X2 Y2: pick mode without touching the real mouse; hover at X1,Y1, then click at X2,Y2.
+    private func pickDemo(_ a: CGPoint, _ b: CGPoint, text: String?) {
+        let p = Picker()
+        picker = p
+        p.onPick = { [weak self] point, frame in
+            self?.picker = nil
+            self?.openSession(at: point, target: frame, prefill: text)
+        }
+        _ = p.start(interceptInput: false)
+        p.simulateMove(to: a)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            p.simulateMove(to: b)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { p.simulatePick(at: b) }
+        }
     }
 
     // MARK: - Menu

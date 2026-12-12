@@ -19,7 +19,7 @@ struct Config: Codable {
 
     static var defaults: Config {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return Config(project: "\(home)/.t3/scratch", hotkey: "option+space", openThread: true, screenshot: true,
+        return Config(project: "\(home)/.t3/scratch", hotkey: "control+space", openThread: true, screenshot: true,
                       t3Path: "\(home)/.t3/bin/t3", provider: nil, model: nil, effort: nil)
     }
 

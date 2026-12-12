@@ -1,17 +1,17 @@
 # Human version
 
-**T3 Point** is a Grok Bot–style "point and ask" for T3 Code. Press **⌥Space** anywhere on your Mac. A small input pops up under your pointer, and whatever you're pointing at (a Slack message, a calendar event, a Notion paragraph, a web page card) gets a blue outline. Type a question and press **Return**. T3 Point **starts a new T3 Code thread** with your question plus what was on screen, then opens that thread in T3 Code.
+**T3 Point** is a Grok Bot–style "point and ask" for T3 Code. Press **⌃Space** anywhere on your Mac. A small "T3 Code" tag follows your pointer and outlines whatever you hover over (a Slack message, a calendar event, a Notion paragraph, a web page card). **Click** to pick it; the app underneath never gets that click. A question box opens under it. Type and press **Return**. T3 Point **starts a new T3 Code thread** with your question plus what was on screen, then opens that thread in T3 Code.
 
 ## How it works
 
 ```
-⌥Space ──► read what's under the pointer ──► pill under the pointer ──► Return
-             app, window, URL, the element's         you type             │
-             text, selected text, nearby text,                            ▼
-             screenshot of the window             t3 thread start  ──►  opens t3code://threads/…
+⌃Space ──► pick mode: hover outlines things ──► click ──► read what was picked ──► question box ──► Return
+                                                          app, window, URL, text,                  │
+                                                          screenshot of the window                 ▼
+                                                                     t3 thread start ──► opens t3code://threads/…
 ```
 
-- **Esc** or clicking elsewhere closes it. Pressing ⌥Space again closes it too.
+- **Esc**, a right-click, or ⌃Space again backs out of pick mode. In the question box, Esc or clicking elsewhere closes it.
 - Threads go to T3's **No project** scratch space by default.
 - Screenshots are saved in `~/.t3point/captures/` and deleted after 7 days.
 
@@ -19,7 +19,7 @@
 
 1. `./build.sh` builds and installs `~/Applications/T3 Point.app`. Open it. It lives in the menu bar (pointer-with-rays icon).
 2. Allow **Accessibility** (to read what's under the pointer) and **Screen Recording** (for the window screenshot). The menu shows what's missing.
-3. **Grok Bot also uses ⌥Space.** Change one of them. In T3 Point: menu → Edit settings → `"hotkey"`, then Reload settings.
+3. To change the shortcut: menu → Edit settings → `"hotkey"`, then Reload settings.
 
 Each rebuild is a new ad-hoc signature, so macOS forgets the permissions. Switch T3 Point off and on again in both lists after a rebuild.
 
@@ -29,7 +29,7 @@ Each rebuild is a new ad-hoc signature, so macOS forgets the permissions. Switch
 
 | Key | Default | What it does |
 |---|---|---|
-| `hotkey` | `option+space` | e.g. `ctrl+option+space`, `cmd+shift+k` |
+| `hotkey` | `control+space` | e.g. `ctrl+option+space`, `cmd+shift+k` |
 | `project` | `~/.t3/scratch` (No project) | Any path inside a T3 project, or a project id |
 | `openThread` | `true` | Jump to the thread in T3 after starting it |
 | `screenshot` | `true` | Attach a screenshot of the window |
@@ -40,15 +40,17 @@ Each rebuild is a new ad-hoc signature, so macOS forgets the permissions. Switch
 # Agent version
 
 - Native Swift, no Xcode project: `swiftc` over `Sources/*.swift` in `build.sh`; ad-hoc `codesign --identifier dev.shiv.t3point`; LSUIElement menu-bar app. macOS 14+.
-- `HotKey.swift`: Carbon `RegisterEventHotKey` (no Accessibility needed). Registration succeeded even while Grok Bot held Alt+Space (12 Dec 2026); which app receives the key was not confirmed.
-- `Capture.swift`: `CGWindowListCopyWindowInfo` finds the top layer-0 window under the point (skips own pid) → sets `AXManualAccessibility` on that app (Electron) → `AXUIElementCopyElementAtPosition` on the system-wide element → walks parents. Target = largest ancestor that is not a container role/subrole (`AXList`, `AXWebArea`, `AXApplicationGroup`, `AXContentList`…), ≤45% of window height and ≤40% of window area; stops at editable roles. Text = depth-first AXValue/AXTitle/AXDescription, deduped, capped. Surrounding = up to 6 levels above while < 3000 chars. URL from `AXWebArea.AXURL` or window `AXDocument`. Screenshot via `/usr/sbin/screencapture -x -o -l <windowID>` when `CGPreflightScreenCaptureAccess()`.
+- `HotKey.swift`: Carbon `RegisterEventHotKey` (no Accessibility needed). Default `control+space`; macOS's own ⌃Space input-source shortcuts (symbolic hotkeys 60/61) are off on this Mac.
+- `Picker.swift`: pick mode. A `.cgSessionEventTap` default tap (needs Accessibility) watches mouse moves, swallows the left mouse down/drag/up, cancels on Esc (keycode 53) or right-click, and is removed after the pick. Hover runs `Capture.hoverFrame` on a serial queue, coalescing to the latest point (~30 ms each). A blue "T3 Code" tag follows the pointer. Without Accessibility the tap can't be made, so the shortcut falls back to the element under the pointer at press time.
+- `Capture.swift`: `CGWindowListCopyWindowInfo` finds the top layer-0 window under the point (skips own pid) → sets `AXManualAccessibility` on that app (Electron) → `Capture.hitTest`: `AXUIElementCopyElementAtPosition` on the system-wide element, and if that lands on T3 Point's own panels, on the app under the point instead → `pickTarget` walks parents. Target = largest ancestor that is not a container role/subrole (`AXList`, `AXWebArea`, `AXApplicationGroup`, `AXContentList`…), ≤45% of window height and ≤40% of window area; stops at editable roles. Text = depth-first AXValue/AXTitle/AXDescription, deduped, capped. Surrounding = up to 6 levels above while < 3000 chars. URL from `AXWebArea.AXURL` or window `AXDocument`. Screenshot via `/usr/sbin/screencapture -x -o -l <windowID>` when `CGPreflightScreenCaptureAccess()`.
 - `T3.swift`: `~/.t3/bin/t3 thread start <project> - --title <first line> --generate-title --json` (message on stdin) → `{threadId, projectId, runId}`. Link: `t3code://threads/<~/.t3/userdata/environment-id>/<threadId>` (format from `packages/shared/src/promptLinks.ts` `promptLinkAppPath`). If the CLI can't connect, opens T3 Code and retries for ~18 s.
 - `Message.build`: prompt, then a `<screen_context source="T3 Point">` block (App, Window, URL, Pointed at, Selected text, Around it, Screenshot path, Notes).
-- Test flags: `T3Point --capture [--at X Y] [--screenshot]` prints the message for a point (top-left coords) and exits. `--demo X Y [--demo-text "…"] [--passive]` opens the pill as if the shortcut were pressed there; `--passive` doesn't take the keyboard.
+- Test flags: `T3Point --capture [--at X Y] [--screenshot]` prints the message for a point (top-left coords) and exits. `--demo X Y [--demo-text "…"] [--passive]` opens the question box as if X,Y were picked. `--pick-demo X1 Y1 X2 Y2` runs pick mode without the event tap: hover at X1,Y1, then pick X2,Y2. `--passive` doesn't take the keyboard.
 
 ## Tested 12 Dec 2026
 
 - Capture over Aside, Slack, Notion, Notion Calendar: Slack picks the whole message (author, time, text, unfurl); Notion picks one paragraph; the Slack composer picks just the text box.
 - End to end: `T3.startThread` created a thread in No project in under 1 s; Claude got the prompt and context and replied "OK Slack".
 - UI: pill, app chip and blue highlight render (screenshots taken with `--demo --passive`).
-- Not tested: a real ⌥Space press with Grok Bot running, the `t3code://threads/…` link actually opening the thread in the app, the "T3 not running" retry, and "Open at login".
+- Pick mode (12 Dec, later): `--pick-demo` showed the hover outline and tag following the pointer, no outline over a gap, and the picked block outlined with the question box under it. The event tap can be created from a trusted process.
+- Not tested: a real ⌃Space press and a real click being swallowed (needs the rebuilt app's Accessibility grant), the `t3code://threads/…` link actually opening the thread in the app, the "T3 not running" retry, and "Open at login".

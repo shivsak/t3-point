@@ -33,8 +33,6 @@ enum Capture {
     /// `point` is in global top-left coordinates.
     static func capture(at point: CGPoint, wantScreenshot: Bool, excludingPID: pid_t) -> ScreenContext {
         var ctx = ScreenContext()
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, 0.6)
 
         // Find which app owns the window under the pointer first, so Electron and Chrome apps can be
         // asked to turn their accessibility tree on before we read it.
@@ -48,10 +46,7 @@ enum Capture {
 
         var hit: AXUIElement?
         if AXIsProcessTrusted() {
-            var element: AXUIElement?
-            if AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &element) == .success {
-                hit = element
-            }
+            hit = hitTest(point, windowPID: windowInfo?.pid, excludingPID: excludingPID)
         } else {
             ctx.notes.append("T3 Point has no Accessibility permission, so it could not read the element under the pointer.")
         }
@@ -85,10 +80,43 @@ enum Capture {
         return ctx
     }
 
-    // MARK: - Element reading
+    // MARK: - What is under a point
 
-    static func readElement(_ hit: AXUIElement, into ctx: inout ScreenContext) {
-        // The chain from the element under the pointer up to its window.
+    /// The element under `point`, skipping T3 Point's own outline and tag windows.
+    static func hitTest(_ point: CGPoint, windowPID: pid_t?, excludingPID: pid_t) -> AXUIElement? {
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.6)
+        var element: AXUIElement?
+        if AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &element) == .success,
+           let element {
+            var pid: pid_t = 0
+            AXUIElementGetPid(element, &pid)
+            if pid != excludingPID { return element }
+        }
+        // Our own panel was on top: ask the app whose window is under the point instead.
+        guard let windowPID else { return nil }
+        let app = AXUIElementCreateApplication(windowPID)
+        AXUIElementSetMessagingTimeout(app, 0.6)
+        var inApp: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &inApp) == .success else { return nil }
+        return inApp
+    }
+
+    /// Frame of the thing under the pointer, for the live outline in pick mode. Cheap: no text is read.
+    static func hoverFrame(at point: CGPoint, excludingPID: pid_t) -> CGRect? {
+        guard AXIsProcessTrusted() else { return nil }
+        let info = topWindow(at: point, excludingPID: excludingPID)
+        if let pid = info?.pid { enableAccessibilityTree(pid: pid) }
+        guard let hit = hitTest(point, windowPID: info?.pid, excludingPID: excludingPID),
+              let target = pickTarget(from: hit).target else { return nil }
+        return frame(target)
+    }
+
+    struct Pick { let chain: [AXUIElement]; let window: AXUIElement?; let windowFrame: CGRect?; let target: AXUIElement? }
+
+    /// Walks up from the element under the pointer. The target is the largest ancestor that is still
+    /// "one thing" — a message, a calendar event, a cell, a paragraph — not a whole list, page or window.
+    static func pickTarget(from hit: AXUIElement) -> Pick {
         var chain: [AXUIElement] = [hit]
         var current = hit
         for _ in 0..<20 {
@@ -98,22 +126,10 @@ enum Capture {
             if role == "AXWindow" || role == "AXApplication" { break }
             current = parent
         }
-
         var window: AXUIElement? = element(hit, kAXWindowAttribute)
         if window == nil { window = chain.first { string($0, kAXRoleAttribute) == "AXWindow" } }
         let windowFrame = window.flatMap { frame($0) }
-        if let window, let title = string(window, kAXTitleAttribute), !title.isEmpty { ctx.windowTitle = title }
 
-        // URL: a web area's URL, else the window's document.
-        for el in chain where string(el, kAXRoleAttribute) == "AXWebArea" {
-            if let url = urlString(el, "AXURL") { ctx.url = url; break }
-        }
-        if ctx.url == nil, let window {
-            ctx.url = urlString(window, "AXDocument") ?? string(window, "AXDocument")
-        }
-
-        // The target: the largest ancestor that is still "one thing" — a message row, a calendar event,
-        // a cell, a paragraph — and not a whole list, page or window.
         let windowArea = windowFrame.map { $0.width * $0.height } ?? 0
         let windowHeight = windowFrame?.height ?? 0
         var picked: AXUIElement?
@@ -128,8 +144,26 @@ enum Capture {
             // A text box is the thing itself; its toolbar and frame are not.
             if editableRoles.contains(role) { break }
         }
+        return Pick(chain: chain, window: window, windowFrame: windowFrame, target: picked)
+    }
 
-        guard let target = picked else {
+    // MARK: - Element reading
+
+    static func readElement(_ hit: AXUIElement, into ctx: inout ScreenContext) {
+        let pick = pickTarget(from: hit)
+        let chain = pick.chain
+        let window = pick.window
+        if let window, let title = string(window, kAXTitleAttribute), !title.isEmpty { ctx.windowTitle = title }
+
+        // URL: a web area's URL, else the window's document.
+        for el in chain where string(el, kAXRoleAttribute) == "AXWebArea" {
+            if let url = urlString(el, "AXURL") { ctx.url = url; break }
+        }
+        if ctx.url == nil, let window {
+            ctx.url = urlString(window, "AXDocument") ?? string(window, "AXDocument")
+        }
+
+        guard let target = pick.target else {
             // Pointing at a gap or a whole region: no single thing to name, so send the region's text.
             let text = subtreeText(hit, maxNodes: 600, maxChars: 3000)
             if !text.isEmpty { ctx.surroundingText = text }
@@ -167,7 +201,13 @@ enum Capture {
     }
 
     /// Electron apps (Slack, Notion, VS Code) only build their accessibility tree when asked.
+    private static var enabledPIDs = Set<pid_t>()
+    private static let enabledLock = NSLock()
     private static func enableAccessibilityTree(pid: pid_t) {
+        enabledLock.lock()
+        let fresh = enabledPIDs.insert(pid).inserted
+        enabledLock.unlock()
+        guard fresh else { return }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }

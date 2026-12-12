@@ -6,7 +6,7 @@ final class KeyPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private func overlayPanel(_ frame: NSRect) -> NSPanel {
+func overlayPanel(_ frame: NSRect) -> NSPanel {
     let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -56,6 +56,8 @@ final class PointSession: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     var prefill: String?
     /// Show without taking the keyboard (screenshots while someone is typing elsewhere).
     var passive = false
+    /// The outline already shown in pick mode, so it stays put while the screen is read.
+    var initialTarget: CGRect?
 
     private var highlight: NSPanel?
     private var chip: NSPanel?
@@ -89,7 +91,8 @@ final class PointSession: NSObject, NSTextFieldDelegate, NSWindowDelegate {
                 if !self.closed { self.showContext(ctx) }
             }
         }
-        showInput(below: nil)
+        if let initialTarget { showHighlight(initialTarget) }
+        showInput(below: initialTarget)
         if let prefill {
             field.stringValue = prefill
             textChanged()
@@ -209,23 +212,23 @@ final class PointSession: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
     private func showContext(_ ctx: ScreenContext) {
         if let target = ctx.targetFrame {
-            let rect = Coords.toAppKit(target).insetBy(dx: -3, dy: -3)
-            let panel = overlayPanel(rect)
-            let view = NSView(frame: NSRect(origin: .zero, size: rect.size))
-            view.wantsLayer = true
-            view.layer?.borderWidth = 2
-            view.layer?.borderColor = accent.cgColor
-            view.layer?.backgroundColor = accent.withAlphaComponent(0.12).cgColor
-            view.layer?.cornerRadius = 6
-            panel.contentView = view
-            panel.orderFront(nil)
-            highlight = panel
+            showHighlight(target)
             // Sit the input under the highlighted thing, as long as that stays near the pointer.
             let origin = inputOrigin(width: input.frame.width, below: target)
             input.setFrameOrigin(origin)
         }
         showChip(ctx)
         input.orderFront(nil)
+    }
+
+    private func showHighlight(_ target: CGRect) {
+        let rect = Coords.toAppKit(target).insetBy(dx: -3, dy: -3)
+        if let highlight {
+            highlight.setFrame(rect, display: true)
+        } else {
+            highlight = makeHighlightPanel(rect)
+        }
+        highlight?.orderFront(nil)
     }
 
     private func showChip(_ ctx: ScreenContext) {
