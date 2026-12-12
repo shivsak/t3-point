@@ -53,8 +53,13 @@ final class ChatModel: ObservableObject {
         context = context == nil ? availableContext : nil
     }
 
+    /// Starts over. An answer still streaming keeps running in T3 Code; the chat just stops following it.
     func newChat() {
-        guard !busy else { return }
+        if busy {
+            sendCount += 1
+            process?.terminate()
+            endTurn()
+        }
         messages = []
         threadId = nil
         title = ""
@@ -290,6 +295,7 @@ final class ChatController: NSObject, NSWindowDelegate {
     private var top: NSPoint?
     private var screenFrame: NSRect?
     private var watch: AnyCancellable?
+    private var keyMonitor: Any?
 
     init(config: Config) {
         model = ChatModel(config: config)
@@ -315,6 +321,38 @@ final class ChatController: NSObject, NSWindowDelegate {
         }
         watch = model.objectWillChange.sink { [weak self] in DispatchQueue.main.async { self?.resize() } }
         panel.appearance = config.theme.nsAppearance
+        // The text field's editor swallows Esc and SwiftUI shortcuts don't always reach a borderless panel,
+        // so the window's keys are handled here, before the field sees them.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.panel else { return event }
+            return self.handleKey(event)
+        }
+    }
+
+    /// Esc hides the window; ⌘N new chat, ⌘K attach the app, ⌘, settings. Returns nil for keys it handled.
+    func handleKey(_ event: NSEvent) -> NSEvent? {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 53, mods.isEmpty {
+            hide(restoreFocus: true)
+            return nil
+        }
+        guard mods == .command else { return event }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "n": model.newChat()
+        case "k": model.toggleContext()
+        case ",": model.onSettings?()
+        default: return event
+        }
+        return nil
+    }
+
+    // Test runs: the key handler with a made-up key press, independent of which app has focus.
+    func testKey(_ chars: String, keyCode: UInt16, command: Bool) {
+        if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: command ? .command : [],
+                                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: chars,
+                                    charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode) {
+            log("T3 Chat key \(command ? "⌘" : "")\(chars == "\u{1b}" ? "esc" : chars): \(handleKey(e) == nil ? "handled" : "passed on")")
+        }
     }
 
     private var width: CGFloat { CGFloat(model.config.theme.resolvedWidth) }
@@ -432,16 +470,7 @@ struct ChatView: View {
         .clipShape(RoundedRectangle(cornerRadius: p.cornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: p.cornerRadius, style: .continuous).strokeBorder(p.line, lineWidth: p.style == .shivbot ? 1 : 0.5))
         .environment(\.palette, p)
-        .onExitCommand { model.onHide?() }
         .onChange(of: model.focusTick) { focused = true }
-        .background {
-            Group {
-                Button("") { model.newChat() }.keyboardShortcut("n", modifiers: .command)
-                Button("") { model.toggleContext() }.keyboardShortcut("k", modifiers: .command)
-                Button("") { model.onSettings?() }.keyboardShortcut(",", modifiers: .command)
-            }
-            .hidden()
-        }
     }
 
     private var header: some View {
@@ -449,7 +478,7 @@ struct ChatView: View {
             Button { model.newChat() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold)).frame(width: 26, height: 26)
             }
-            .buttonStyle(.plain).foregroundStyle(p.soft).help("New chat (⌘N)").disabled(model.busy)
+            .buttonStyle(.plain).foregroundStyle(p.soft).help("New chat (⌘N)")
             if p.style == .shivbot { Planter().frame(width: 18, height: 18) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.title).font(p.bodyMedium).lineLimit(1)
@@ -526,7 +555,6 @@ struct ChatView: View {
     private var toolbar: some View {
         HStack(spacing: 10) {
             RoundButton(systemImage: "plus", help: "New chat (⌘N)") { model.newChat() }
-                .disabled(model.busy)
             ContextButton(model: model)
             Menu {
                 ForEach(model.choices, id: \.label) { choice in

@@ -214,6 +214,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "chatnew": chatController().model.newChat()
             case "chatstop": chatController().model.stop()
             case "chatctx": chatWithContext()
+            case "press":
+                // A real key press through the event queue, e.g. press:esc or press:cmd+n.
+                let parts = arg.lowercased().split(separator: "+").map(String.init)
+                let codes: [String: CGKeyCode] = ["esc": 53, "n": 45, "k": 40, ",": 43, "a": 0]
+                if let key = parts.last, let code = codes[key] {
+                    let flags: CGEventFlags = parts.contains("cmd") ? .maskCommand : []
+                    for down in [true, false] {
+                        let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+                        e?.flags = flags
+                        e?.postToPid(getpid())
+                    }
+                }
+            case "chatkey":
+                switch arg {
+                case "esc": chatController().testKey("\u{1b}", keyCode: 53, command: false)
+                case "cmd+n": chatController().testKey("n", keyCode: 45, command: true)
+                case "cmd+k": chatController().testKey("k", keyCode: 40, command: true)
+                case "a": chatController().testKey("a", keyCode: 0, command: false)
+                default: break
+                }
+            case "chatstate":
+                let c = chatController()
+                log("T3 Chat state: shown \(c.isShown), messages \(c.model.messages.count), draft \"\(c.model.draft)\", context \(c.model.context?.appName ?? "none")")
             case "settings": openSettings()
             case "style": changeConfig { c in var t = c.theme; t.style = ChatTheme.Style(rawValue: arg); t.opacity = nil; c.chatTheme = t }
             case "appearance": changeConfig { c in var t = c.theme; t.appearance = ChatTheme.Appearance(rawValue: arg); c.chatTheme = t }
