@@ -19,12 +19,31 @@ func overlayPanel(_ frame: NSRect) -> NSPanel {
 }
 
 /// A solid-enough fill over the blur, so the pill reads on dark or busy backgrounds.
+/// Colors are resolved in `updateLayer` against the view's own appearance: a `.cgColor` taken at build
+/// time uses whatever appearance happened to be current (the dark chat window, say), which left dark
+/// fills behind dark text.
+final class TintView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        autoresizingMask = [.width, .height]
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.88).cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+        layer?.borderWidth = 0.5
+        layer?.cornerRadius = superview?.layer?.cornerRadius ?? 0
+    }
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+}
+
 private func addTint(to view: NSView) {
-    let tint = NSView(frame: view.bounds)
-    tint.wantsLayer = true
-    tint.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.88).cgColor
-    tint.autoresizingMask = [.width, .height]
-    view.addSubview(tint, positioned: .below, relativeTo: nil)
+    view.layer?.borderWidth = 0
+    view.addSubview(TintView(frame: view.bounds), positioned: .below, relativeTo: nil)
 }
 
 let accent = NSColor(srgbRed: 0.12, green: 0.53, blue: 0.96, alpha: 1)
@@ -401,8 +420,6 @@ final class PointSession: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         chip.wantsLayer = true
         chip.layer?.cornerRadius = 8
         chip.layer?.masksToBounds = true
-        chip.layer?.borderWidth = 0.5
-        chip.layer?.borderColor = NSColor.separatorColor.cgColor
         addTint(to: chip)
 
         let iconView = NSImageView(frame: NSRect(x: pad, y: (chipHeight - iconSize) / 2, width: iconSize, height: iconSize))
@@ -439,6 +456,8 @@ final class PointSession: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.delegate = self
+        // Same light/dark as the chat (Chat settings → Appearance); System follows macOS.
+        panel.appearance = config.theme.nsAppearance
         let container = NSView(frame: NSRect(x: 0, y: 0, width: minWidth, height: height))
         panel.contentView = container
         container.addSubview(chipsView)
@@ -450,8 +469,6 @@ final class PointSession: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         root.wantsLayer = true
         root.layer?.cornerRadius = height / 2
         root.layer?.masksToBounds = true
-        root.layer?.borderWidth = 0.5
-        root.layer?.borderColor = NSColor.separatorColor.cgColor
         addTint(to: root)
         container.addSubview(root)
         pill = root
