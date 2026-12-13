@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>T3 Point · point at anything, ask T3 Code</title>
-<meta name="description" content="Press Control-Space, click anything on your Mac (one thing, a whole table or several things), ask a question. A new T3 Code thread starts with what was on your screen.">
+<meta name="description" content="Press Control-Shift-Space, click anything on your Mac (one thing, a whole table or several things), ask a question. A new T3 Code thread starts with what was on your screen. Control-Space opens a quick chat that answers through T3 Code.">
 <meta property="og:title" content="T3 Point">
 <meta property="og:description" content="Point at anything on your Mac, ask, and a new T3 Code thread starts with what you pointed at.">
 <meta property="og:image" content="https://shivsak.github.io/t3-point/icon.png">
@@ -188,6 +188,30 @@
   .krow b { display: block; font: 500 16px/24px var(--sans); color: #000; }
   .krow p { margin: 2px 0 0; font: 400 16px/22px var(--sans); color: var(--ink-soft); }
 
+
+  /* T3 Chat section */
+  .chatsec { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+  .chatsec > * { min-width: 0; }
+  .chatwin { border-radius: 16px; background: #17181a; color: #ececea; padding: 14px 16px 12px; box-shadow: 0 0 0 .5px rgb(0 0 0 / .4), 0 24px 40px -12px rgb(0 0 0 / .35); font: 400 14px/21px var(--sans); }
+  .chatwin .ch { display: flex; align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid rgb(255 255 255 / .08); }
+  .chatwin .ch b { font-weight: 500; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chatwin .ch span { color: rgb(236 236 234 / .5); font-size: 12px; }
+  .chatwin .ch .o { width: 16px; height: 16px; border-radius: 50%; background: linear-gradient(135deg, #8b7cf6, #2fb8a6); }
+  .chatwin .me { margin: 14px 0 0 auto; width: fit-content; max-width: 80%; background: #ececea; color: #17181a; border-radius: 9999px; padding: 6px 14px; }
+  .chatwin .ans { margin-top: 12px; }
+  .chatwin .ans p { margin: 0 0 8px; }
+  .chatwin .ans code { font: 12.5px var(--mono); background: rgb(255 255 255 / .08); border-radius: 4px; padding: 1px 5px; }
+  .chatwin .caret { display: inline-block; width: 7px; height: 15px; vertical-align: -2px; background: #ececea; border-radius: 1px; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .chatwin .think { color: rgb(236 236 234 / .5); font-size: 13px; }
+  .chatwin .cmp { margin-top: 10px; border-radius: 12px; background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08); padding: 10px 12px 8px; }
+  .chatwin .cmp .ph { color: rgb(236 236 234 / .4); }
+  .chatwin .cmp .row { display: flex; align-items: center; gap: 10px; margin-top: 10px; color: rgb(236 236 234 / .55); font-size: 12px; }
+  .chatwin .cmp .row .ctxchip { border-radius: 9999px; padding: 2px 8px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); color: #ececea; }
+  .chatwin .cmp .row .sp { flex: 1; }
+  .chatkeys { margin-top: 28px; }
+  .chatkeys .krow { grid-template-columns: 120px 1fr; padding: 14px 0; }
+
   /* Get it */
   .get { text-align: left; display: grid; grid-template-columns: 1fr auto; gap: 40px; align-items: end; }
   .get img { width: 88px; height: 88px; margin: -8px 0 18px -6px; display: block; }
@@ -204,6 +228,7 @@
     .thread { grid-template-columns: 1fr; }
     .tiles { grid-template-columns: 1fr; }
     .keytable { grid-template-columns: 1fr; }
+    .chatsec { grid-template-columns: 1fr; gap: 36px; }
     .krow { grid-template-columns: 1fr; gap: 4px; }
     .legend { display: none !important; }
     .sec { padding: 64px 24px 72px; }
@@ -231,9 +256,9 @@
   </header>
 
   <div class="intro">
-    <a class="pill" href="https://github.com/shivsak/t3-point">Free and open source · for T3 Code on macOS <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3.5 2l3 3-3 3"/></svg></a>
+    <a class="pill" href="#chat">New: T3 Chat on ⌃Space · free for T3 Code on macOS <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3.5 2l3 3-3 3"/></svg></a>
     <h1>Point at anything on your Mac. Ask T3 Code about it.</h1>
-    <p>Press <kbd>⌃</kbd> <kbd>Space</kbd>, click what you mean (one thing, a whole table or several things) and ask. A new T3 Code thread starts with what was on your screen.</p>
+    <p>Press <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>Space</kbd>, click what you mean (one thing, a whole table or several things) and ask. A new T3 Code thread starts with what was on your screen.</p>
     <div class="actions">
       <a class="cta" href="https://github.com/shivsak/t3-point/releases/latest/download/T3-Point.zip"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.2 8.5c0-1.6 1.3-2.4 1.4-2.4-.8-1.1-2-1.3-2.4-1.3-1-.1-2 .6-2.5.6s-1.3-.6-2.2-.6C4.4 4.8 3.3 5.5 2.7 6.6c-1.2 2.1-.3 5.2.9 6.9.6.8 1.2 1.7 2.1 1.7.8 0 1.2-.5 2.2-.5s1.3.5 2.2.5c.9 0 1.5-.9 2-1.7.6-.9.9-1.8.9-1.9 0 0-1.8-.7-1.8-3.1zM9.6 3.7c.5-.6.8-1.4.7-2.2-.7 0-1.5.5-2 1.1-.4.5-.8 1.3-.7 2.1.8.1 1.5-.4 2-1z"/></svg>Download for Mac</a>
       <a class="nav" href="https://github.com/shivsak/t3-point">View on GitHub</a>
@@ -277,13 +302,13 @@
       <div class="dragbox" aria-hidden="true"></div>
       <div class="legend" aria-hidden="true"><span><kbd>↑</kbd> <kbd>↓</kbd> bigger / smaller</span><span><kbd>⇧</kbd> drag an area</span><span><kbd>esc</kbd> back</span></div>
       <div class="tag" aria-hidden="true">T3 Code</div>
-      <button class="hint" type="button"><span class="dot"></span><span class="desk">Try it: press <kbd>⌃</kbd> <kbd>Space</kbd> or click here</span><span class="touch">Tap to try it</span></button>
+      <button class="hint" type="button"><span class="dot"></span><span class="desk">Try it: press <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>Space</kbd> or click here</span><span class="touch">Tap to try it</span></button>
 
       <div class="ask" role="dialog" aria-label="Ask T3 Code">
         <div class="chips"></div>
         <form class="askrow">
           <input type="text" placeholder="Why is this failing?" aria-label="Your question" autocomplete="off">
-          <button class="plus" type="button" aria-label="Pick something else" title="Pick something else (⌃Space)"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
+          <button class="plus" type="button" aria-label="Pick something else" title="Pick something else (⌃⇧Space)"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
           <button class="send" type="submit" aria-label="Start thread"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 11.5v-9M3 6l4-4 4 4"/></svg></button>
         </form>
         <div class="status"><span class="spin"></span>Starting a T3 Code thread…</div>
@@ -320,10 +345,10 @@
     <p class="lead">No copying, pasting or screenshots. T3 Point reads what you picked and hands it to a new thread.</p>
     <div class="tiles">
       <div>
-        <div class="tpic" role="img" aria-label="The Control and Space keys">
-          <div class="keys"><span class="key">⌃</span><span class="key wide">space</span></div>
+        <div class="tpic" role="img" aria-label="The Control, Shift and Space keys">
+          <div class="keys"><span class="key">⌃</span><span class="key">⇧</span><span class="key wide">space</span></div>
         </div>
-        <h3>Press ⌃Space anywhere</h3>
+        <h3>Press ⌃⇧Space anywhere</h3>
         <p>It works over any app: Slack, Notion, Mail, a browser, your terminal.</p>
       </div>
       <div>
@@ -363,9 +388,37 @@ Pointed at: "Started right…"</div>
       <div class="krow"><span class="kk"><kbd>↑</kbd> <kbd>↓</kbd></span><div><b>Bigger or smaller</b><p>Step out from a row to the whole table, list or window, and back in.</p></div></div>
       <div class="krow"><span class="kk"><kbd>⇧</kbd> drag</span><div><b>An area</b><p>The text you can see inside the box, plus a screenshot of just that box.</p></div></div>
       <div class="krow"><span class="kk"><kbd>⌃</kbd> drag</span><div><b>A screenshot</b><p>Only the pixels in the box, for charts, designs and anything without text.</p></div></div>
-      <div class="krow"><span class="kk"><kbd>⌃</kbd> <kbd>Space</kbd> again</span><div><b>Add more</b><p>Pick several things for one question. Each shows as a numbered chip you can remove.</p></div></div>
-      <div class="krow"><span class="kk">Click away</span><div><b>Nothing is lost</b><p>Your question and picks are kept for 60 seconds. Press ⌃Space and they come back.</p></div></div>
+      <div class="krow"><span class="kk"><kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>Space</kbd> again</span><div><b>Add more</b><p>Pick several things for one question. Each shows as a numbered chip you can remove.</p></div></div>
+      <div class="krow"><span class="kk">Click away</span><div><b>Nothing is lost</b><p>Your question and picks are kept for 60 seconds. Press ⌃⇧Space and they come back.</p></div></div>
       <div class="krow"><span class="kk">Dictate</span><div><b>Talk instead of typing</b><p>The question box is a normal text field, so Wispr Flow and other dictation tools work in it.</p></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="rule"></div>
+<div class="frame">
+  <div class="sec chatsec" id="chat">
+    <div>
+      <h2>Or just ask. Press ⌃Space.</h2>
+      <p class="lead">T3 Chat is a small floating chat for quick questions. It answers through T3 Code, so it runs on your own Codex or Claude Code setup, with your MCP servers, skills and memory.</p>
+      <div class="chatkeys">
+        <div class="krow"><span class="kk"><kbd>⌃</kbd> <kbd>Space</kbd></span><div><b>Open or hide the chat</b><p>Your conversation is still there next time. <kbd>⌘</kbd> <kbd>N</kbd> starts a new one.</p></div></div>
+        <div class="krow"><span class="kk"><kbd>⌘</kbd> <kbd>K</kbd></span><div><b>Attach the app you're in</b><p>Sends its name, window and any selected text with your question. <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>Space</kbd> opens the chat with it attached.</p></div></div>
+        <div class="krow"><span class="kk">Model menu</span><div><b>Pick the model</b><p>GPT or Claude, at the effort you want. Every chat is a real T3 Code thread you can open with ↗.</p></div></div>
+        <div class="krow"><span class="kk"><kbd>⌘</kbd> <kbd>,</kbd></span><div><b>Make it yours</b><p>Two styles, light or dark, text size, width and how see-through the window is.</p></div></div>
+      </div>
+    </div>
+    <div class="chatwin" role="img" aria-label="The T3 Chat window in dark mode, streaming an answer">
+      <div class="ch"><span class="o"></span><b>Rebase vs merge</b><span>GPT-6.2 Sol · low</span></div>
+      <div class="me">When should I rebase instead of merge?</div>
+      <div class="ans">
+        <p><b>Rebase</b> your own branch before you open a pull request, so its history reads as one clean line on top of <code>main</code>.</p>
+        <p><b>Merge</b> once others have built on the branch: rebasing rewrites commits they already have<span class="caret"></span></p>
+      </div>
+      <div class="cmp">
+        <div class="ph">Ask a follow-up</div>
+        <div class="row"><span class="ctxchip">⌖ Attach app</span><span class="sp"></span><span>GPT-6.2 Sol · low ▾</span></div>
+      </div>
     </div>
   </div>
 </div>
@@ -548,7 +601,7 @@ Pointed at: "Started right…"</div>
     state = 'kept'
     ask.classList.remove('on')
     renderMarks()
-    hintDesk.innerHTML = 'Question kept for 60 s · press <kbd>⌃</kbd> <kbd>Space</kbd> to add to it'
+    hintDesk.innerHTML = 'Question kept for 60 s · press <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>Space</kbd> to add to it'
     hint.classList.remove('gone')
     keptTimer = setTimeout(() => { if (state === 'kept') toIdle() }, 60000)
   }
@@ -665,7 +718,7 @@ Pointed at: "Started right…"</div>
   document.addEventListener('pointerdown', (e) => { if (state === 'asking' && !ask.contains(e.target)) closeAsk() })
 
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && (e.code === 'Space' || e.key === ' ')) {
+    if (e.ctrlKey && e.shiftKey && (e.code === 'Space' || e.key === ' ')) {
       e.preventDefault()
       if (state === 'picking') cancelPicking()
       else {
